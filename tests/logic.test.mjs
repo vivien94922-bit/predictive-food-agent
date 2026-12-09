@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import logic from "../logic.js";
-const { rankDishes, applyFeedback } = logic;
+const { rankDishes, applyFeedback, recordChoice } = logic;
 
 const profile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], noSpicy: true, mealType: "不限", soft: { 清淡: 0.8, 熱食: 0.7, 微甜: 0.5 } };
 const sampleDishes = [
@@ -31,8 +31,38 @@ test("empty feasible set returns an empty list", () => {
 
 test("explicit sweetness feedback lowers only soft sweetness preference", () => {
   const result = applyFeedback(profile, "太甜");
-  assert.ok(Math.abs(result.profile.soft["微甜"] - 0.15) < 1e-9);
+  assert.ok(Math.abs(result.profile.soft["微甜"] - 0.3) < 1e-9);
   assert.deepEqual(result.profile.allergies, profile.allergies);
   assert.deepEqual(result.profile.avoid, profile.avoid);
   assert.match(result.message, /甜度偏好已降低/);
+});
+
+test("feedback is recorded, and price, wait, texture, and portion feedback affect recommendations", () => {
+  const base = { ...profile, soft: { ...profile.soft }, dishFeedback: [] };
+  const expensive = applyFeedback(base, "太貴", 1, 2, "價格超出預期").profile;
+  assert.equal(expensive.priceSensitivity, 0.25);
+  assert.equal(expensive.feedbackHistory[0].dishId, 1);
+  assert.equal(expensive.feedbackHistory[0].note, "價格超出預期");
+  const slow = applyFeedback(base, "太慢", 1).profile;
+  assert.equal(slow.soft.快速送達, 0.25);
+  const texture = applyFeedback(base, "不喜歡口感", 1).profile;
+  assert.ok(rankDishes(sampleDishes, texture).find(x => x.id === 1).score < rankDishes(sampleDishes, base).find(x => x.id === 1).score);
+  const portion = applyFeedback(base, "份量不合", 1).profile;
+  assert.ok(rankDishes(sampleDishes, portion).find(x => x.id === 1).score < rankDishes(sampleDishes, base).find(x => x.id === 1).score);
+});
+
+test("only repeated deliberate dish selections gradually strengthen taste preferences", () => {
+  const dish = { tags: ["清淡"] };
+  let current = { ...profile, soft: { ...profile.soft }, choiceCounts: {} };
+  current = recordChoice(current, dish).profile;
+  current = recordChoice(current, dish).profile;
+  assert.equal(current.soft.清淡, profile.soft.清淡);
+  current = recordChoice(current, dish).profile;
+  assert.equal(current.soft.清淡, profile.soft.清淡 + 0.1);
+});
+
+test("spicy food is allowed unless the user explicitly sets noSpicy", () => {
+  const spicyDish = [sampleDishes[2]];
+  assert.equal(rankDishes(spicyDish, { ...profile, avoid: [], noSpicy: false })[0].id, 3);
+  assert.deepEqual(rankDishes(spicyDish, { ...profile, avoid: [], noSpicy: true }), []);
 });

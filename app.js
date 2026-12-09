@@ -1,4 +1,4 @@
-const { rankDishes, applyFeedback } = window.MealLogic;
+const { rankDishes, applyFeedback, recordChoice } = window.MealLogic;
 
 const dishes = [
   { id: 1, name: "舒肥雞胸溫沙拉", shop: "日常食光・健康餐盒", price: 175, eta: 22, distance: "0.8 km", emoji: "🥗", art: "sage", tags: ["清淡", "少油", "高蛋白", "熱食"], allergens: [], spicy: false, sweetness: 0 },
@@ -13,9 +13,11 @@ const dishes = [
   { id: 10, name: "麻辣羊肉鍋", shop: "川味食堂", price: 220, eta: 35, distance: "1.8 km", emoji: "🍲", art: "rose", tags: ["濃郁", "熱食", "麻辣"], allergens: [], spicy: true, sweetness: 0 }
 ];
 
-const defaultProfile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], mealTimes: ["11:30", "18:00"], soft: { "清淡": 0.86, "少油": 0.62, "熱食": 0.72, "日式": 0.5, "微甜": 0.08, "濃郁": 0.18 }, noSpicy: true, mealType: "不限" };
+const defaultProfile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], mealTimes: ["11:30", "18:00"], soft: { "清淡": 0.86, "少油": 0.62, "熱食": 0.72, "日式": 0.5, "微甜": 0.08, "濃郁": 0.18 }, noSpicy: false, mealType: "不限" };
 const saved = JSON.parse(localStorage.getItem("shike-demo-profile") || "null");
 const state = { view: "home", profile: saved || structuredClone(defaultProfile), sessionBudget: (saved || defaultProfile).budget, sessionPreferences: [], sessionMealType: null, dish: null, orderIndex: 0, delay: false, rating: 0, reason: "", note: "", updatedPreference: "", rotation: 0 };
+const alarmKey = `shike-demo-alarm-${new Date().toISOString().slice(0,10)}`;
+state.alarmStatus = localStorage.getItem(alarmKey) || "pending";
 const orderStages = ["已送出", "商家接單", "準備中", "外送中", "已送達"];
 const root = document.querySelector("#view-root");
 const modalRoot = document.querySelector("#modal-root");
@@ -23,12 +25,15 @@ let toastTimer;
 
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]); }
 function persist() { localStorage.setItem("shike-demo-profile", JSON.stringify(state.profile)); }
+function setAlarmStatus(status) { state.alarmStatus = status; localStorage.setItem(alarmKey, status); }
 function showToast(message) { const toast = document.querySelector("#toast"); toast.textContent = message; toast.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove("show"), 2600); }
 function setHeader(title, subtitle, crumb = "今日用餐") { document.querySelector("#page-title").textContent = title; document.querySelector("#page-subtitle").textContent = subtitle; document.querySelector("#crumb-current").textContent = crumb; }
 function updateProgress(step) { document.querySelectorAll(".progress-step").forEach((item) => { const n = Number(item.dataset.step); item.classList.toggle("current", n === step); item.classList.toggle("done", n < step); }); }
 function renderHome() {
   setHeader("午餐時間，交給我吧。", "少問一點，多懂你一點。今天想吃什麼，我先幫你挑。"); updateProgress(0);
-  root.innerHTML = `<div class="home-grid"><section class="hero-card"><span class="hero-kicker"><i></i> 智慧鬧鐘・午餐時段</span><h2>差不多該吃飯了，<br>要幫你找點好吃的嗎？</h2><p>我會記得你的飲食限制，直接整理幾個合適選擇。</p><div class="hero-actions"><button class="primary-btn" data-action="start">開始找餐 <span>→</span></button><button class="secondary-btn" data-action="snooze">延後 15 分鐘</button><button class="secondary-btn" data-action="skip">今天略過</button></div><div class="hero-art" aria-hidden="true">🍜</div><div class="alarm-meta">今日提醒 1 / 3 次</div></section>
+  const activeOrder = state.dish && state.orderIndex < orderStages.length - 1;
+  const alarmMessage = { pending: "午餐時段提醒（模擬）", snoozed: "已延後 15 分鐘（模擬）", ate: "已記錄：今天這餐吃過了", skipped: "今天這個時段不再提醒" }[state.alarmStatus];
+  root.innerHTML = `<div class="home-grid"><section class="hero-card"><span class="hero-kicker"><i></i> 智慧鬧鐘・午餐時段</span><h2>${state.alarmStatus === "ate" ? "已經吃過午餐了。" : state.alarmStatus === "skipped" ? "今天先不提醒你。" : "差不多該吃飯了，<br>要幫你找點好吃的嗎？"}</h2><p>${activeOrder ? "你有一筆尚未完成的模擬用餐流程，請先回到訂單追蹤。" : "我會記得你的飲食限制，直接整理幾個合適選擇。"}</p><div class="hero-actions">${activeOrder ? `<button class="primary-btn" data-action="orders">繼續訂單追蹤 →</button>` : `<button class="primary-btn" data-action="start">開始找餐 <span>→</span></button><button class="secondary-btn" data-action="snooze">延後 15 分鐘</button><button class="secondary-btn" data-action="ate">已經吃過</button><button class="secondary-btn" data-action="skip">今天略過</button>`}</div><div class="hero-art" aria-hidden="true">🍜</div><div class="alarm-meta">${alarmMessage}・非系統通知</div></section>
   <section class="panel side-card"><div class="card-title-row"><span class="card-title">我的用餐時段</span><button class="tiny-link" data-action="settings">調整</button></div><div class="meal-window">依照你的日常節奏，安靜地提醒</div><div class="time-rail"><div class="time-point"><i></i><strong>${escapeHtml(state.profile.mealTimes[0])}</strong></div><div class="time-dash"></div><div class="time-point"><i></i><strong>${escapeHtml(state.profile.mealTimes[1])}</strong></div></div><div class="time-caption"><span>午餐</span><span>晚餐</span></div><div class="preference-row">${state.profile.allergies.map(x=>`<span class="chip green">🔒 ${escapeHtml(x)}過敏</span>`).join("")}${state.profile.avoid.map(x=>`<span class="chip">不吃${escapeHtml(x)}</span>`).join("")}<span class="chip orange">預算 $${state.profile.budget} 內</span></div></section></div>
   <div class="section-heading"><div><h3>我記得你的喜好</h3><p>從你設定與過往選擇整理而來，可隨時調整</p></div><button data-action="settings">管理偏好 →</button></div>
   <div class="insight-row"><div class="panel insight-card"><span class="insight-icon">☘</span><span><strong>偏好清淡少油</strong><small>近期選擇 4 次</small></span></div><div class="panel insight-card"><span class="insight-icon peach">◉</span><span><strong>通常選熱食</strong><small>已套用在今天推薦</small></span></div><div class="panel insight-card"><span class="insight-icon yellow">↗</span><span><strong>平均等候 25 分鐘</strong><small>不會推薦太遠的餐點</small></span></div></div>`;
@@ -52,7 +57,7 @@ function getRecommendations() {
 function renderRecommendations() {
   setHeader("我替你挑好了。", "先確認不踩飲食限制，再依你喜歡的清淡熱食排序。", "挑選餐點"); updateProgress(2);
   const recs=getRecommendations();
-  if(!recs.length){root.innerHTML=`<section class="panel empty-state"><div class="empty-icon">🍽️</div><h3>目前沒有符合條件的餐點</h3><p>可能是餐別、預算或飲食限制篩得比較嚴格。<br>你可以調整今天的需求再試一次。</p><button class="primary-btn" data-action="needs">修改條件</button></section>`;return;}
+  if(!recs.length){root.innerHTML=`<section class="panel empty-state"><div class="empty-icon">🍽️</div><h3>目前沒有符合條件的餐點</h3><p>你可以自行放寬今天的餐別或預算，再試一次。過敏與忌口不會自動放寬。</p><div class="form-actions"><button class="outline-btn" data-action="needs">修改今天的條件</button><button class="primary-btn" data-action="relax-session">餐別不限、預算加 $50</button></div></section>`;return;}
   root.innerHTML=`<div class="results-header"><div><h2>為你找到 ${recs.length} 個合適選擇</h2><p>已排除過敏與忌口餐點・依你的軟偏好排序</p></div><div class="result-toolbar"><button class="outline-btn" data-action="needs">修改需求</button><button class="soft-btn" data-action="refresh">↻ 換一批</button></div></div><div class="dish-list">${recs.map((d,i)=>`<article class="panel dish-card"><div class="dish-art ${d.art}">${d.emoji}</div><div class="dish-info"><div class="dish-kicker">${i===0?"✦ 最符合你今天的偏好":d.shop}</div><h3>${d.name}</h3><p>${d.shop} ・ ${d.distance} ・ 約 ${d.eta} 分鐘</p><div class="dish-tags">${d.tags.slice(0,3).map(t=>`<span>${t}</span>`).join("")}${d.hits.slice(0,2).map(t=>`<span class="chip green">符合「${t}」</span>`).join("")}</div></div><div class="dish-meta"><span class="score">${d.score} 分</span><span class="price">$${d.price}</span><button class="choose-btn" data-action="choose" data-id="${d.id}">選這份</button></div></article>`).join("")}</div><div class="tip-box" style="margin-top:13px">推薦分數會看口味符合度、價格與預估時間；過敏與忌口是硬限制，不會被分數抵銷。</div>`;
 }
 function renderOrder() {
@@ -68,21 +73,23 @@ function renderFeedback() {
 function render() { if(state.view==="home")renderHome(); if(state.view==="needs")renderNeeds(); if(state.view==="recommendations")renderRecommendations(); if(state.view==="order")renderOrder(); if(state.view==="feedback")renderFeedback(); }
 function openSettings() {
   modalRoot.hidden=false;
-  modalRoot.innerHTML=`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div class="modal-header"><div><h3 id="settings-title">我的用餐偏好</h3><p>硬限制由你設定；軟偏好會隨使用慢慢學習。</p></div><button class="close-button" data-action="close-modal" aria-label="關閉">×</button></div><div class="modal-section"><h4>安全與硬限制</h4><div class="switch-row"><span>花生過敏</span><input id="allergy-peanut" type="checkbox" ${state.profile.allergies.includes("花生")?"checked":""} aria-label="花生過敏"></div><div class="switch-row"><span>不吃羊肉</span><input id="avoid-lamb" type="checkbox" ${state.profile.avoid.includes("羊肉")?"checked":""} aria-label="不吃羊肉"></div><small class="inline-note">硬限制只會依照你的明確設定修改。</small></div><div class="modal-section"><h4>平常用餐時間</h4><div class="choice-row"><label class="choice">午餐 <input id="lunch-time" type="time" value="${state.profile.mealTimes[0]}" style="border:0;background:transparent;font:inherit"></label><label class="choice">晚餐 <input id="dinner-time" type="time" value="${state.profile.mealTimes[1]}" style="border:0;background:transparent;font:inherit"></label></div></div><div class="modal-section"><h4>預算上限</h4><div class="choice-row">${[150,200,250,300].map(n=>`<button class="choice ${state.profile.budget===n?"selected":""}" data-action="budget-setting" data-value="${n}">$${n}</button>`).join("")}</div></div><div class="modal-footer"><button class="outline-btn" data-action="close-modal">取消</button><button class="primary-btn" data-action="save-settings">儲存偏好</button></div></div>`;
+  modalRoot.innerHTML=`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div class="modal-header"><div><h3 id="settings-title">我的用餐偏好</h3><p>硬限制由你設定；軟偏好會隨使用慢慢學習。</p></div><button class="close-button" data-action="close-modal" aria-label="關閉">×</button></div><div class="modal-section"><h4>安全與硬限制</h4><div class="switch-row"><span>花生過敏</span><input id="allergy-peanut" type="checkbox" ${state.profile.allergies.includes("花生")?"checked":""} aria-label="花生過敏"></div><div class="switch-row"><span>不吃羊肉</span><input id="avoid-lamb" type="checkbox" ${state.profile.avoid.includes("羊肉")?"checked":""} aria-label="不吃羊肉"></div><div class="switch-row"><span>不吃辣</span><input id="no-spicy" type="checkbox" ${state.profile.noSpicy?"checked":""} aria-label="不吃辣"></div><small class="inline-note">硬限制只會依照你的明確設定修改。</small></div><div class="modal-section"><h4>平常用餐時間</h4><div class="choice-row"><label class="choice">午餐 <input id="lunch-time" type="time" value="${state.profile.mealTimes[0]}" style="border:0;background:transparent;font:inherit"></label><label class="choice">晚餐 <input id="dinner-time" type="time" value="${state.profile.mealTimes[1]}" style="border:0;background:transparent;font:inherit"></label></div></div><div class="modal-section"><h4>預算上限</h4><div class="choice-row">${[150,200,250,300].map(n=>`<button class="choice ${state.profile.budget===n?"selected":""}" data-action="budget-setting" data-value="${n}">$${n}</button>`).join("")}</div></div><div class="modal-footer"><button class="outline-btn" data-action="close-modal">取消</button><button class="primary-btn" data-action="save-settings">儲存偏好</button></div></div>`;
 }
 function closeModal(){modalRoot.hidden=true;modalRoot.innerHTML="";}
 function handleAction(action, target) {
   if(action==="home"){state.view="home";render();return;}
   if(action==="settings"){openSettings();return;}
   if(action==="close-modal"){closeModal();return;}
-  if(action==="save-settings"){state.profile.mealTimes=[document.querySelector("#lunch-time").value,document.querySelector("#dinner-time").value];state.profile.allergies=document.querySelector("#allergy-peanut").checked?["花生"]:[];state.profile.avoid=document.querySelector("#avoid-lamb").checked?["羊肉"]:[];persist();closeModal();render();showToast("偏好已儲存");return;}
+  if(action==="save-settings"){state.profile.mealTimes=[document.querySelector("#lunch-time").value,document.querySelector("#dinner-time").value];state.profile.allergies=document.querySelector("#allergy-peanut").checked?["花生"]:[];state.profile.avoid=document.querySelector("#avoid-lamb").checked?["羊肉"]:[];state.profile.noSpicy=document.querySelector("#no-spicy").checked;persist();closeModal();render();showToast("偏好已儲存");return;}
   if(action==="budget-setting"){state.profile.budget=Number(target.dataset.value);openSettings();return;}
   if(action==="start"){state.sessionBudget=state.profile.budget;state.sessionMealType=null;state.sessionPreferences=[];state.view="needs";render();return;}
-  if(action==="snooze"){showToast("好，15 分鐘後再提醒你。今天提醒次數不會增加。");return;}
+  if(action==="snooze"){setAlarmStatus("snoozed");render();showToast("好，已記錄延後 15 分鐘（Demo 模擬）。");return;}
+  if(action==="ate"){setAlarmStatus("ate");render();showToast("已記錄今天這餐吃過了。");return;}
   if(action==="needs"){state.view="needs";render();return;}
   if(action==="recommend"){state.sessionPreferences=[...document.querySelectorAll('[data-choice="todayTaste"] .choice.selected')].map(x=>x.dataset.value);state.rotation=0;state.view="recommendations";render();return;}
+  if(action==="relax-session"){state.sessionMealType=null;state.sessionBudget=Math.min(300,state.sessionBudget+50);state.view="recommendations";render();return;}
   if(action==="refresh"){state.rotation=(state.rotation+1)%3;render();return;}
-  if(action==="choose"){state.dish=dishes.find(d=>d.id===Number(target.dataset.id));state.orderIndex=0;state.delay=false;state.view="order";render();return;}
+  if(action==="choose"){state.dish=dishes.find(d=>d.id===Number(target.dataset.id));const choice=recordChoice(state.profile,state.dish);state.profile=choice.profile;persist();state.orderIndex=0;state.delay=false;state.view="order";render();return;}
   if(action==="advance"){if(state.orderIndex<orderStages.length-1)state.orderIndex++;if(state.orderIndex===orderStages.length-1){state.view="feedback";state.rating=0;state.reason="";state.updatedPreference="";}render();return;}
   if(action==="delay"){state.delay=true;render();return;}
   if(action==="continue"){state.delay=false;showToast("已記下延長的等候時間。");render();return;}
@@ -93,7 +100,7 @@ function handleAction(action, target) {
   if(action==="submit-feedback"){
     state.note=document.querySelector("#feedback-note")?.value||"";
     if(!state.rating&&!state.reason&&!state.note){showToast("點一個評分或回饋原因就可以送出喔。");return;}
-    const learned=applyFeedback(state.profile,state.reason);
+    const learned=applyFeedback(state.profile,state.reason,state.dish?.id,state.rating,state.note);
     state.profile=learned.profile;
     state.updatedPreference=learned.message;
     persist();render();return;
@@ -101,7 +108,7 @@ function handleAction(action, target) {
   if(action==="recommend-again"){state.view="recommendations";state.rotation=0;state.updatedPreference="";render();return;}
   if(action==="orders"){if(state.dish){state.view="order";render();}else showToast("目前還沒有模擬訂單，先挑一份餐點吧。");return;}
   if(action==="browse"){state.view="recommendations";render();return;}
-  if(action==="skip"){showToast("好的，今天這個時段不再提醒你。");return;}
+  if(action==="skip"){setAlarmStatus("skipped");render();showToast("好的，今天這個時段不再提醒你。");return;}
 }
 
 document.addEventListener("click",event=>{const target=event.target.closest("[data-action]");if(!target)return;handleAction(target.dataset.action,target);});

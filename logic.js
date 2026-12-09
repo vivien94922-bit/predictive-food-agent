@@ -26,9 +26,12 @@ function rankDishes(dishes, profile, options = {}) {
       const hits = dish.tags.filter((tag) => (preferences[tag] || 0) >= 0.35)
         .map((tag) => ({ tag, weight: preferences[tag] }));
       const taste = hits.reduce((sum, item) => sum + item.weight, 0) / Math.max(1, hits.length);
-      const price = Math.max(0, 1 - (dish.price / profile.budget) * 0.5);
+      const price = Math.max(0, 1 - (dish.price / profile.budget) * (0.5 + (profile.priceSensitivity || 0) * 0.35));
       const time = Math.max(0, 1 - dish.eta / 60);
-      return { ...dish, score: Math.round((taste * 0.55 + price * 0.25 + time * 0.2) * 100), hits: hits.sort((a, b) => b.weight - a.weight).map((item) => item.tag) };
+      const timeWeight = 0.2 + (profile.soft?.快速送達 || 0) * 0.25;
+      const dishSignals = (profile.dishFeedback || []).filter((item) => item.dishId === dish.id);
+      const penalty = dishSignals.reduce((sum, item) => sum + (item.reason === "不喜歡口感" ? 0.12 : item.reason === "份量不合" ? 0.08 : 0), 0);
+      return { ...dish, score: Math.round(Math.max(0, taste * (0.8 - timeWeight) + price * 0.25 + time * timeWeight - penalty) * 100), hits: hits.sort((a, b) => b.weight - a.weight).map((item) => item.tag) };
     })
     .sort((a, b) => b.score - a.score);
   if (!ranked.length) return [];
@@ -36,8 +39,8 @@ function rankDishes(dishes, profile, options = {}) {
   return [...ranked.slice(start), ...ranked.slice(0, start)].slice(0, 3);
 }
 
-function applyFeedback(profile, reason) {
-  const next = { ...profile, soft: { ...(profile.soft || {}) } };
+function applyFeedback(profile, reason, dishId = null, rating = 0, note = "") {
+  const next = { ...profile, soft: { ...(profile.soft || {}) }, dishFeedback: [...(profile.dishFeedback || [])] };
   const messages = {
     太甜: "甜度偏好已降低，會少推薦偏甜的餐點。",
     太貴: "價格敏感度已提高，會優先推薦更符合預算的選項。",
@@ -46,9 +49,25 @@ function applyFeedback(profile, reason) {
     不喜歡口感: "已記下這次的口感回饋，相關品項會降低排序。",
     份量不合: "已記下你對份量的回饋，之後會優先找更合適的餐點。"
   };
-  if (reason === "太甜") next.soft["微甜"] = Math.max(0, (next.soft["微甜"] ?? 0.1) - 0.35);
+  if (reason === "太甜") next.soft["微甜"] = Math.max(0, (next.soft["微甜"] ?? 0.1) - 0.2);
   if (reason === "不夠清淡") next.soft["清淡"] = Math.min(1, (next.soft["清淡"] ?? 0.5) + 0.2);
+  if (reason === "太貴") next.priceSensitivity = Math.min(1, (next.priceSensitivity || 0) + 0.25);
+  if (reason === "太慢") next.soft["快速送達"] = Math.min(1, (next.soft["快速送達"] || 0) + 0.25);
+  if (["不喜歡口感", "份量不合"].includes(reason) && dishId !== null) next.dishFeedback.push({ dishId, reason });
+  next.feedbackHistory = [...(next.feedbackHistory || []), { reason, dishId, rating, note, createdAt: new Date().toISOString() }];
   return { profile: next, message: messages[reason] || "已記下這次回饋，之後會參考你的評價調整推薦。" };
 }
-return { rankDishes, applyFeedback };
+function recordChoice(profile, dish) {
+  const next = { ...profile, soft: { ...(profile.soft || {}) }, choiceCounts: { ...(profile.choiceCounts || {}) } };
+  const learned = [];
+  for (const tag of dish.tags || []) {
+    next.choiceCounts[tag] = (next.choiceCounts[tag] || 0) + 1;
+    if (next.choiceCounts[tag] === 3) {
+      next.soft[tag] = Math.min(1, (next.soft[tag] || 0) + 0.1);
+      learned.push(tag);
+    }
+  }
+  return { profile: next, learned };
+}
+return { rankDishes, applyFeedback, recordChoice };
 });
