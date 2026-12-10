@@ -69,5 +69,16 @@ function recordChoice(profile, dish) {
   }
   return { profile: next, learned };
 }
-return { rankDishes, applyFeedback, recordChoice };
+
+function evaluateLocationReminder(settings, event, now = Date.now()) {
+  if (!settings?.enabled) return { triggered: false, reason: "disabled" };
+  if (settings.permission !== "granted") return { triggered: false, reason: "permission" };
+  if (settings.event !== event?.type) return { triggered: false, reason: "event-mismatch" };
+  if ((event.stableMinutes || 0) < 2) return { triggered: false, reason: "unstable" };
+  if (["ate", "skipped"].includes(settings.alarmStatus)) return { triggered: false, reason: "alarm-closed" };
+  const lastTriggeredAt = Number(settings.lastTriggeredAt || 0);
+  if (now - lastTriggeredAt < 30 * 60 * 1000) return { triggered: false, reason: "cooldown" };
+  return { triggered: true, reason: "matched" };
+}
+return { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder };
 });

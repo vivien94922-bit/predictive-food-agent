@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import logic from "../logic.js";
-const { rankDishes, applyFeedback, recordChoice } = logic;
+const { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder } = logic;
 
 const profile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], noSpicy: true, mealType: "不限", soft: { 清淡: 0.8, 熱食: 0.7, 微甜: 0.5 } };
 const sampleDishes = [
@@ -65,4 +65,20 @@ test("spicy food is allowed unless the user explicitly sets noSpicy", () => {
   const spicyDish = [sampleDishes[2]];
   assert.equal(rankDishes(spicyDish, { ...profile, avoid: [], noSpicy: false })[0].id, 3);
   assert.deepEqual(rankDishes(spicyDish, { ...profile, avoid: [], noSpicy: true }), []);
+});
+
+test("location reminder requires opt-in, permission, matching stable event, and an open alarm", () => {
+  const base = { enabled: true, permission: "granted", event: "arrive-work", alarmStatus: "pending", lastTriggeredAt: 0 };
+  assert.equal(evaluateLocationReminder({ ...base, enabled: false }, { type: "arrive-work", stableMinutes: 2 }).reason, "disabled");
+  assert.equal(evaluateLocationReminder({ ...base, permission: "denied" }, { type: "arrive-work", stableMinutes: 2 }).reason, "permission");
+  assert.equal(evaluateLocationReminder(base, { type: "leave-home", stableMinutes: 2 }).reason, "event-mismatch");
+  assert.equal(evaluateLocationReminder(base, { type: "arrive-work", stableMinutes: 1 }).reason, "unstable");
+  assert.equal(evaluateLocationReminder({ ...base, alarmStatus: "skipped" }, { type: "arrive-work", stableMinutes: 2 }).reason, "alarm-closed");
+  assert.equal(evaluateLocationReminder(base, { type: "arrive-work", stableMinutes: 2 }, 1_800_000).triggered, true);
+});
+
+test("location reminder enforces a 30 minute cooldown after a trigger", () => {
+  const settings = { enabled: true, permission: "granted", event: "arrive-work", alarmStatus: "pending", lastTriggeredAt: 1_000_000 };
+  assert.equal(evaluateLocationReminder(settings, { type: "arrive-work", stableMinutes: 2 }, 1_000_000 + 29 * 60_000).reason, "cooldown");
+  assert.equal(evaluateLocationReminder(settings, { type: "arrive-work", stableMinutes: 2 }, 1_000_000 + 30 * 60_000).triggered, true);
 });
