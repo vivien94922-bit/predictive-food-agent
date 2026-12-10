@@ -8,8 +8,28 @@ const mealTypeTerms = {
   麵食: ["麵"],
   輕食: ["沙拉", "三明治"]
 };
+const toStringList = value => Array.isArray(value) ? value.map(item => String(item).trim()).filter(Boolean) : typeof value === "string" ? value.split(/[,，、]/).map(item => item.trim()).filter(Boolean) : [];
+const hasListField = value => Array.isArray(value) || typeof value === "string";
+const hasBooleanField = value => typeof value === "boolean" || value === "true" || value === "false";
+const distanceInKm = (value, fallback = 3) => { const parsed = Number.parseFloat(value); return Number.isFinite(parsed) ? Math.max(0, parsed) : fallback; };
 
 function rankDishes(dishes, profile, options = {}) {
+  profile ||= {};
+  const candidates = (Array.isArray(dishes) ? dishes : []).filter(dish => dish && typeof dish === "object").map((dish, index) => ({
+    ...dish,
+    id: dish.id ?? `${dish.name || "餐點"}-${index}`,
+    name: String(dish.name || "").trim(),
+    price: dish.price == null ? Number.NaN : Number(dish.price),
+    eta: dish.eta != null && Number.isFinite(Number(dish.eta)) && Number(dish.eta) >= 0 ? Number(dish.eta) : 60,
+    distanceKm: distanceInKm(dish.distanceKm ?? dish.distance),
+    allergens: toStringList(dish.allergens),
+    ingredients: toStringList(dish.ingredients),
+    tags: toStringList(dish.tags),
+    spicy: dish.spicy === true || dish.spicy === "true",
+    openNow: dish.openNow !== false && dish.openNow !== "false",
+    safetyVerified: dish.safetyVerified !== false,
+    reviewRating: dish.reviewRating != null && Number.isFinite(Number(dish.reviewRating)) && Number(dish.reviewRating) > 0 ? Math.min(5, Number(dish.reviewRating)) : 4
+  })).filter(dish => dish.name && Number.isFinite(dish.price) && dish.price >= 0);
   const { selectedPreferences = [], rotation = 0 } = options;
   const excluded = [...(profile.allergies || []), ...(profile.avoid || [])];
   const preferences = { ...(profile.soft || {}) };
@@ -19,10 +39,13 @@ function rankDishes(dishes, profile, options = {}) {
   const allowedTypes = mealTypeTerms[profile.mealType];
   const requiredTerms = options.requiredTerms || [];
   const weights = { taste: 0.4, price: 0.18, time: 0.14, distance: 0.18, review: 0.1, ...(profile.rankingWeights || {}) };
+  for (const key of Object.keys(weights)) weights[key] = Number.isFinite(Number(weights[key])) && Number(weights[key]) > 0 ? Number(weights[key]) : 0;
+  const budget = Number.isFinite(Number(profile.budget)) && Number(profile.budget) > 0 ? Number(profile.budget) : Number.POSITIVE_INFINITY;
   if ((preferences["快速送達"] || 0) > 0) { const extra = Math.min(0.1, preferences["快速送達"] * 0.1); weights.time += extra; weights.taste -= extra; }
   const weightTotal = Object.values(weights).reduce((sum, value) => sum + Math.max(0, value), 0) || 1;
-  const ranked = dishes
-    .filter((dish) => dish.price <= profile.budget)
+  const ranked = candidates
+    .filter((dish) => dish.price <= budget)
+    .filter((dish) => !excluded.length || dish.safetyVerified)
     .filter((dish) => !dish.allergens.some((allergen) => excluded.includes(allergen)))
     .filter((dish) => ![...(profile.avoid || []), ...(profile.allergies || [])].some((term) => [dish.name, ...(dish.ingredients || []), ...(dish.tags || [])].some(value => String(value).includes(term))))
     .filter((dish) => !(profile.noSpicy && dish.spicy))
@@ -32,20 +55,27 @@ function rankDishes(dishes, profile, options = {}) {
     .filter((dish) => !allowedTypes || allowedTypes.some((term) => dish.name.includes(term)))
     .filter((dish) => requiredTerms.every((term) => [dish.name, ...(dish.ingredients || []), ...(dish.tags || [])].some(value => String(value).includes(term))))
     .map((dish) => {
-      const hits = dish.tags.filter((tag) => (preferences[tag] || 0) >= 0.35)
-        .map((tag) => ({ tag, weight: preferences[tag] }));
-      const taste = hits.reduce((sum, item) => sum + item.weight, 0) / Math.max(1, hits.length);
-      const price = Math.max(0, 1 - (dish.price / profile.budget) * (0.5 + (profile.priceSensitivity || 0) * 0.35));
-      const time = Math.max(0, 1 - dish.eta / 60);
+      const hits = dish.tags.map(tag => ({ tag, weight: Number(preferences[tag] || 0) }))
+        .filter(item => Number.isFinite(item.weight) && item.weight >= 0.35);
+      const clamp = value => Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0));
+      const taste = clamp(hits.reduce((sum, item) => sum + item.weight, 0) / Math.max(1, hits.length));
+      const sensitivity = Number.isFinite(Number(profile.priceSensitivity)) ? Number(profile.priceSensitivity) : 0;
+      const price = clamp(1 - (dish.price / budget) * (0.5 + sensitivity * 0.35));
+      const time = clamp(1 - dish.eta / 60);
       const distanceKm = Number.parseFloat(dish.distanceKm ?? dish.distance) || 0;
-      const distance = Math.max(0, 1 - distanceKm / 3);
-      const review = Math.max(0, Math.min(1, Number(dish.reviewRating ?? 4) / 5));
+      const distance = clamp(1 - distanceKm / 3);
+      const review = clamp(Number(dish.reviewRating ?? 4) / 5);
       const dishSignals = (profile.dishFeedback || []).filter((item) => item.dishId === dish.id);
       const penalty = dishSignals.reduce((sum, item) => sum + (item.reason === "不喜歡口感" || item.reason === "整體不合口味" ? 0.12 : item.reason === "份量不合" ? 0.08 : 0), 0);
       const weightedScore = (taste * weights.taste + price * weights.price + time * weights.time + distance * weights.distance + review * weights.review) / weightTotal;
-      return { ...dish, distanceKm, score: Math.round(Math.max(0, weightedScore - penalty) * 100), hits: hits.sort((a, b) => b.weight - a.weight).map((item) => item.tag) };
+      return { ...dish, distanceKm, score: Math.round(clamp(weightedScore - penalty) * 100), hits: hits.sort((a, b) => b.weight - a.weight).map((item) => item.tag) };
     })
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => {
+      const scoreOrder = b.score - a.score || b.reviewRating - a.reviewRating || a.distanceKm - b.distanceKm || a.price - b.price;
+      if (scoreOrder) return scoreOrder;
+      const aId = String(a.id); const bId = String(b.id);
+      return aId < bId ? -1 : aId > bId ? 1 : 0;
+    });
   if (!ranked.length) return [];
   const start = rotation % ranked.length;
   return [...ranked.slice(start), ...ranked.slice(0, start)].slice(0, 3);
@@ -54,12 +84,96 @@ function rankDishes(dishes, profile, options = {}) {
 function rankDishesForRequest(dishes, profile, options = {}) {
   const requestProfile = options.requireSpicy ? { ...profile, noSpicy: false } : profile;
   const strict = rankDishes(dishes, requestProfile, options);
-  const requiredTerms = options.requiredTerms || [];
-  if (strict.length >= 3 || !requiredTerms.length) return { dishes: strict, broadened: false };
-  const broader = rankDishes(dishes, requestProfile, { ...options, requiredTerms: [] });
-  const seen = new Set(strict.map(dish => dish.id));
-  const combined = [...strict, ...broader.filter(dish => !seen.has(dish.id))].slice(0, 3);
-  return { dishes: combined, broadened: combined.length > strict.length };
+  if (strict.length >= 3) return { dishes: strict, broadened: false, broadenedLevel: null };
+  let combined = [...strict];
+  let broadenedLevel = null;
+  const addCandidates = (candidates, level) => {
+    const seen = new Set(combined.map(dish => dish.id));
+    const additions = candidates.filter(dish => !seen.has(dish.id)).slice(0, 3 - combined.length);
+    if (additions.length) { combined.push(...additions); broadenedLevel = level; }
+  };
+  if ((options.requiredTerms || []).length) {
+    addCandidates(rankDishes(dishes, requestProfile, { ...options, requiredTerms: [] }), "similar-item");
+  }
+  if (combined.length < 3 && profile.mealType && profile.mealType !== "不限") {
+    addCandidates(rankDishes(dishes, { ...requestProfile, mealType: "不限" }, { ...options, requiredTerms: [] }), "similar-category");
+  }
+  return { dishes: combined, broadened: combined.length > strict.length, broadenedLevel };
+}
+
+function diagnoseEmptyRecommendations(dishes, profile = {}, options = {}) {
+  const candidates = normalizeDishCatalog(dishes);
+  if (!candidates.length) return { reason: "no-data", count: 0 };
+  let remaining = candidates;
+  const stage = (next, reason) => {
+    if (remaining.length && !next.length) return reason;
+    remaining = next;
+    return null;
+  };
+  const budget = Number.isFinite(Number(profile.budget)) && Number(profile.budget) > 0 ? Number(profile.budget) : Number.POSITIVE_INFINITY;
+  let reason = stage(remaining.filter(dish => dish.price <= budget), "budget");
+  if (reason) return { reason, count: 0 };
+  const excluded = [...(profile.allergies || []), ...(profile.avoid || [])];
+  reason = stage(remaining.filter(dish => !excluded.length || dish.safetyVerified), "dietary-data");
+  if (reason) return { reason, count: 0 };
+  reason = stage(remaining.filter(dish => !dish.allergens.some(item => excluded.includes(item)) && !excluded.some(term => [dish.name, ...dish.ingredients, ...dish.tags].some(value => String(value).includes(term)))), "dietary");
+  if (reason) return { reason, count: 0 };
+  reason = stage(remaining.filter(dish => options.requireSpicy ? dish.spicy : !(profile.noSpicy && dish.spicy)), "spice");
+  if (reason) return { reason, count: 0 };
+  reason = stage(remaining.filter(dish => dish.openNow), "closed");
+  if (reason) return { reason, count: 0 };
+  reason = stage(remaining.filter(dish => profile.maxDistanceKm == null || dish.distanceKm <= Number(profile.maxDistanceKm)), "distance");
+  if (reason) return { reason, count: 0 };
+  const allowedTypes = mealTypeTerms[profile.mealType];
+  reason = stage(remaining.filter(dish => !allowedTypes || allowedTypes.some(term => dish.name.includes(term))), "meal-type");
+  if (reason) return { reason, count: 0 };
+  const terms = options.requiredTerms || [];
+  reason = stage(remaining.filter(dish => terms.every(term => [dish.name, ...dish.ingredients, ...dish.tags].some(value => String(value).includes(term)))), "request");
+  return reason ? { reason, count: 0 } : { reason: "no-match", count: remaining.length };
+}
+
+function normalizeDishCatalog(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.filter(row => row && typeof row === "object" && row.name && row.price != null && Number.isFinite(Number(row.price)) && hasListField(row.allergens) && hasListField(row.ingredients) && hasBooleanField(row.openNow)).map((row, index) => ({
+    ...row,
+    id: row.id ?? `${String(row.name || "餐點").trim()}-${index}`,
+    name: String(row.name || "").trim(),
+    shop: String(row.shop || "附近店家"),
+    price: row.price == null ? Number.NaN : Number(row.price),
+    eta: Number.isFinite(Number(row.eta)) && Number(row.eta) >= 0 ? Number(row.eta) : 30,
+    distance: row.distance ?? (Number.isFinite(Number(row.distanceKm)) ? `${Number(row.distanceKm)} km` : "距離未知"),
+    distanceKm: distanceInKm(row.distanceKm ?? row.distance),
+    allergens: toStringList(row.allergens),
+    ingredients: toStringList(row.ingredients),
+    tags: toStringList(row.tags),
+    spicy: row.spicy === true || row.spicy === "true",
+    openNow: row.openNow !== false && row.openNow !== "false",
+    safetyVerified: row.safetyVerified !== false,
+    reviewRating: row.reviewRating != null && Number.isFinite(Number(row.reviewRating)) && Number(row.reviewRating) > 0 ? Math.min(5, Number(row.reviewRating)) : 4,
+    reviewCount: Number.isFinite(Number(row.reviewCount)) ? Math.max(0, Number(row.reviewCount)) : 0,
+    reviewSummary: String(row.reviewSummary || "目前沒有評論摘要。")
+  })).filter(row => row.name && Number.isFinite(row.price) && row.price >= 0);
+}
+
+async function resolveDishCatalog(provider, mockDishes) {
+  let reason = provider ? "api-unavailable" : "no-api";
+  if (provider && typeof provider.getDishes === "function") {
+    let timeout;
+    try {
+      const data = await Promise.race([
+        provider.getDishes(),
+        new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error("catalog-timeout")), 4000); })
+      ]);
+      const liveDishes = normalizeDishCatalog(data);
+      if (liveDishes.length) return { dishes: liveDishes, source: "api", reason: null };
+      reason = "empty-or-invalid-api-data";
+    } catch {
+      reason = "api-error";
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  return { dishes: normalizeDishCatalog(mockDishes), source: "demo", reason };
 }
 
 function applyFeedback(profile, reason, dishId = null, rating = 0, note = "") {
@@ -210,5 +324,5 @@ function resolveMealSchedule(profile = {}, options = {}) {
   }
   return schedule;
 }
-return { rankDishes, rankDishesForRequest, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, parseRejectedPreferences, buildRecommendationExplanation };
+return { rankDishes, rankDishesForRequest, diagnoseEmptyRecommendations, normalizeDishCatalog, resolveDishCatalog, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, parseRejectedPreferences, buildRecommendationExplanation };
 });

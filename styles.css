@@ -11,3 +11,4 @@
 @media(max-width:600px){.rejection-input{flex-direction:column}.rejection-input .primary-btn{width:100%}}
 .recommendation-why{margin-top:11px;padding:10px 11px;background:#f7f8f4;border-radius:9px}.recommendation-why>strong{font-size:10px;color:#455d4d}.recommendation-why p{font-size:10px;line-height:1.6;color:#69766e;margin:5px 0}.review-heading{font-size:10px;color:#9a7431;margin-top:8px}.review-heading span{color:#89928c}.recommendation-why .review-summary{margin:3px 0;color:#78827c}.review-source{font-size:8px;color:#a0a7a1}
 @media(max-width:760px){.recommendation-why{grid-column:1/-1}.dish-info{min-width:0}}
+.catalog-note{display:block;margin-top:6px;color:#929b95;font-size:9px}.empty-actions{display:grid;gap:12px;margin-top:15px}.empty-actions>.rejection-input{margin:0}

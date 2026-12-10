@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import logic from "../logic.js";
-const { rankDishes, rankDishesForRequest, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = logic;
+const { rankDishes, rankDishesForRequest, diagnoseEmptyRecommendations, normalizeDishCatalog, resolveDishCatalog, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = logic;
 
 const profile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], noSpicy: true, mealType: "不限", soft: { 清淡: 0.8, 熱食: 0.7, 微甜: 0.5 } };
 const sampleDishes = [
@@ -187,6 +187,61 @@ test("shop review rating contributes to recommendation order", () => {
     { id: 62, name: "雞肉飯乙店", price: 150, eta: 20, distanceKm: 0.5, reviewRating: 4.9, allergens: [], spicy: false, openNow: true, tags: [], ingredients: [] }
   ];
   assert.equal(rankDishes(sameMeal, { ...profile, noSpicy: false })[0].id, 62);
+});
+
+test("score output is deterministic and malformed catalog rows do not crash ranking", () => {
+  const tied = [
+    { id: 2, name: "同分餐點乙", price: 150, eta: 20, distanceKm: 0.5, reviewRating: 4.5, openNow: true },
+    { id: 1, name: "同分餐點甲", price: 150, eta: 20, distanceKm: 0.5, reviewRating: 4.5, openNow: true },
+    { id: 3, name: "缺價格餐點", eta: 10 }
+  ];
+  const firstRun = rankDishes(tied, { ...profile, noSpicy: false, budget: 200 });
+  const secondRun = rankDishes(tied, { ...profile, noSpicy: false, budget: 200 });
+  assert.deepEqual(firstRun.map(dish => dish.id), [1, 2]);
+  assert.deepEqual(firstRun, secondRun);
+  assert.ok(firstRun.every(dish => Number.isFinite(dish.score) && dish.score >= 0 && dish.score <= 100));
+  const extremeWeights = rankDishes(tied, { ...profile, noSpicy: false, budget: 200, priceSensitivity: -20, soft: { 清淡: 100 } });
+  assert.ok(extremeWeights.every(dish => dish.score >= 0 && dish.score <= 100));
+  assert.deepEqual(rankDishes(null, profile), []);
+});
+
+test("empty strict matches return safe nearby alternatives without relaxing safety filters", () => {
+  const menu = [
+    { id: 81, name: "雞肉麵", price: 150, eta: 20, distanceKm: 0.4, openNow: true, allergens: [], ingredients: ["雞肉"], tags: [], spicy: false },
+    { id: 82, name: "雞肉飯", price: 160, eta: 20, distanceKm: 0.5, openNow: true, allergens: [], ingredients: ["雞肉"], tags: [], spicy: false },
+    { id: 83, name: "雞肉湯", price: 140, eta: 20, distanceKm: 0.6, openNow: true, allergens: [], ingredients: ["雞肉"], tags: [], spicy: false }
+  ];
+  const result = rankDishesForRequest(menu, { ...profile, noSpicy: false, budget: 200, mealType: "麵食", maxDistanceKm: 1 }, { requiredTerms: ["鮭魚"] });
+  assert.equal(result.broadened, true);
+  assert.equal(result.dishes.length, 3);
+  assert.ok(result.dishes.every(dish => dish.price <= 200 && dish.distanceKm <= 1 && dish.openNow));
+  assert.deepEqual(rankDishesForRequest(menu, { ...profile, allergies: ["雞肉"], noSpicy: false }, { requiredTerms: ["鮭魚"] }).dishes, []);
+});
+
+test("dish catalog uses live data when available and falls back to simulated data otherwise", async () => {
+  const mock = [{ id: "m1", name: "模擬雞肉飯", price: 150, tags: ["熱食"], allergens: [], ingredients: ["雞肉"], openNow: true }];
+  const noApi = await resolveDishCatalog(null, mock);
+  assert.equal(noApi.source, "demo");
+  assert.equal(noApi.reason, "no-api");
+  assert.equal(noApi.dishes[0].shop, "附近店家");
+  const live = await resolveDishCatalog({ getDishes: async () => [{ id: "a1", name: "API 雞肉飯", price: 180, allergens: [], ingredients: ["雞肉"], openNow: true }] }, mock);
+  assert.equal(live.source, "api");
+  assert.equal(live.dishes[0].name, "API 雞肉飯");
+  const failed = await resolveDishCatalog({ getDishes: async () => { throw new Error("offline"); } }, mock);
+  assert.equal(failed.source, "demo");
+  assert.equal(failed.reason, "api-error");
+  assert.equal(normalizeDishCatalog([{ name: "缺價格", allergens: [], ingredients: [], openNow: true }]).length, 0);
+  assert.equal(normalizeDishCatalog([{ name: "缺少安全資料", price: 100, openNow: true }]).length, 0);
+});
+
+test("empty-result diagnostics name the first blocking constraint without changing it", () => {
+  const menu = [{ id: 91, name: "雞肉麵", price: 160, eta: 20, distanceKm: 0.6, openNow: true, allergens: ["芝麻"], ingredients: ["雞肉"], tags: [], spicy: false }];
+  assert.equal(diagnoseEmptyRecommendations([], profile).reason, "no-data");
+  assert.equal(diagnoseEmptyRecommendations(menu, { ...profile, budget: 100 }).reason, "budget");
+  assert.equal(diagnoseEmptyRecommendations(menu, { ...profile, allergies: ["芝麻"] }).reason, "dietary");
+  assert.equal(diagnoseEmptyRecommendations([{ ...menu[0], safetyVerified: false }], profile).reason, "dietary-data");
+  assert.equal(diagnoseEmptyRecommendations([{ ...menu[0], openNow: false }], { ...profile, noSpicy: false }).reason, "closed");
+  assert.equal(diagnoseEmptyRecommendations(menu, { ...profile, noSpicy: false, maxDistanceKm: 0.3 }).reason, "distance");
 });
 
 test("explicit spicy request overrides saved no-spicy preference for this meal and fills three safely", () => {

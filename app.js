@@ -1,4 +1,4 @@
-const { rankDishesForRequest, applyFeedback, recordChoice, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = window.MealLogic;
+const { rankDishesForRequest, diagnoseEmptyRecommendations, resolveDishCatalog, applyFeedback, recordChoice, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = window.MealLogic;
 
 const dishes = [
   { id: 1, name: "舒肥雞胸溫沙拉", shop: "日常食光・健康餐盒", price: 175, eta: 22, distance: "0.8 km", openNow: true, emoji: "🥗", art: "sage", tags: ["清淡", "少油", "高蛋白", "熱食"], ingredients: ["雞肉", "生菜", "香菜"], allergens: [], spicy: false, sweetness: 0 },
@@ -29,7 +29,8 @@ const shopReviews = {
 
 const defaultProfile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], mealHistory: [], mealScheduleCustomized: false, soft: { "清淡": 0.86, "少油": 0.62, "熱食": 0.72, "日式": 0.5, "微甜": 0.08, "濃郁": 0.18 }, noSpicy: false, mealType: "不限" };
 const saved = JSON.parse(localStorage.getItem("shike-demo-profile") || "null");
-const state = { view: "home", profile: saved || structuredClone(defaultProfile), sessionBudget: (saved || defaultProfile).budget, sessionPreferences: [], sessionMealType: null, sessionDistance: null, sessionHardRestrictions: [], sessionRequiredTerms: [], sessionRequireSpicy: false, recommendationBroadened: false, rejectionMode: false, userRequest: "", dish: null, orderIndex: 0, delay: false, rating: 0, updatedPreference: "", rotation: 0 };
+const mockDishData = dishes.map(dish=>({...shopReviews[dish.shop],...dish}));
+const state = { view: "home", profile: saved || structuredClone(defaultProfile), dishes: mockDishData, catalogSource: "demo", catalogReason: "no-api", emptyReason: null, sessionBudget: (saved || defaultProfile).budget, sessionPreferences: [], sessionMealType: null, sessionDistance: null, sessionHardRestrictions: [], sessionRequiredTerms: [], sessionRequireSpicy: false, recommendationBroadened: false, rejectionMode: false, userRequest: "", dish: null, orderIndex: 0, delay: false, rating: 0, updatedPreference: "", rotation: 0 };
 const dialogueKey = "shike-demo-active-dialogue";
 localStorage.removeItem(dialogueKey);
 state.profile.locationReminder ||= { enabled: false, permission: "not-requested", event: "arrive-work", lastTriggeredAt: 0 };
@@ -77,10 +78,19 @@ function renderHome() {
 }
 function getRecommendations() {
   const extra = state.sessionHardRestrictions || [];
-  const dishesWithReviews=dishes.map(dish=>({...dish,...shopReviews[dish.shop]}));
-  const result=rankDishesForRequest(dishesWithReviews, { ...state.profile, allergies: [...new Set([...state.profile.allergies, ...extra.filter(item=>["花生","魚類","乳製品","芝麻","大豆","小麥"].includes(item))])], avoid: [...new Set([...state.profile.avoid, ...extra])], noSpicy: state.profile.noSpicy || extra.includes("辣"), budget: state.sessionBudget, mealType: state.sessionMealType || state.profile.mealType, maxDistanceKm: state.sessionDistance ?? state.profile.maxDistanceKm }, { selectedPreferences: state.sessionPreferences, requiredTerms: state.sessionRequiredTerms || [], requireSpicy: state.sessionRequireSpicy, rotation: state.rotation });
+  const profile={ ...state.profile, allergies: [...new Set([...state.profile.allergies, ...extra.filter(item=>["花生","魚類","乳製品","芝麻","大豆","小麥"].includes(item))])], avoid: [...new Set([...state.profile.avoid, ...extra])], noSpicy: state.profile.noSpicy || extra.includes("辣"), budget: state.sessionBudget, mealType: state.sessionMealType || state.profile.mealType, maxDistanceKm: state.sessionDistance ?? state.profile.maxDistanceKm };
+  const options={ selectedPreferences: state.sessionPreferences, requiredTerms: state.sessionRequiredTerms || [], requireSpicy: state.sessionRequireSpicy, rotation: state.rotation };
+  const result=rankDishesForRequest(state.dishes, profile, options);
   state.recommendationBroadened=result.broadened;
+  state.emptyReason=result.dishes.length?null:diagnoseEmptyRecommendations(state.dishes, state.sessionRequireSpicy?{...profile,noSpicy:false}:profile, options).reason;
   return result.dishes;
+}
+function catalogSourceLabel() {
+  if(state.catalogSource==="api") return "店家資料：已連接資料來源";
+  if(state.catalogReason==="api-error") return "店家資料：API 連線失敗或逾時，已改用 Demo 模擬";
+  if(state.catalogReason==="empty-or-invalid-api-data") return "店家資料：API 未提供有效餐點，已改用 Demo 模擬";
+  if(state.catalogReason==="api-unavailable") return "店家資料：API 介面無效，已改用 Demo 模擬";
+  return "店家資料：Demo 模擬（未提供 API）";
 }
 function dishRecommendationReason(dish) {
   const reasons=[];
@@ -88,16 +98,18 @@ function dishRecommendationReason(dish) {
   if(dish.hits.length) reasons.push(`符合你偏好的${dish.hits.slice(0,2).join("、")}`);
   const lastFeedback=[...(state.profile.feedbackHistory||[])].reverse().find(item=>item.reason);
   if(lastFeedback?.reason==="太油"&&dish.tags.some(tag=>["清淡","少油"].includes(tag))) reasons.push("你上次覺得太油，這次先挑清淡少油的選項");
-  if(state.recommendationBroadened&&!(state.sessionRequiredTerms||[]).every(term=>[dish.name,...(dish.ingredients||[]),...(dish.tags||[])].some(value=>String(value).includes(term)))) reasons.push("完全符合的新選項不夠三個，這份依相同辣度與安全限制補上");
+  if(state.recommendationBroadened&&!(state.sessionRequiredTerms||[]).every(term=>[dish.name,...(dish.ingredients||[]),...(dish.tags||[])].some(value=>String(value).includes(term)))) reasons.push("完全符合的新選項不足三個，這份依相近口味補上，安全限制不變");
   if(!reasons.length) reasons.push(`價格 $${dish.price} 在預算內，約 ${dish.eta} 分鐘可送達`);
   return reasons.slice(0,2).join("；");
 }
 function renderRecommendations() {
   setHeader("我替你挑好了。", "先確認不踩飲食限制，再依你喜歡的清淡熱食排序。", "挑選餐點"); updateProgress(2);
   const recs=getRecommendations();
-  const explanation=buildRecommendationExplanation(state.profile,{userRequest:state.userRequest})+(state.recommendationBroadened?" 精確符合的項目不足三個，我保留最符合的結果，再用相近選項補足。":"");
-  if(!recs.length){root.innerHTML=`<section class="panel empty-state"><div class="empty-icon">🍽️</div><h3>目前沒有符合條件又營業中的餐點</h3><p>我會繼續遵守你的過敏、忌口和預算。換個想法，我再替你篩選一次。</p><div class="rejection-input"><input id="rejection-input" maxlength="120" placeholder="例如：清淡一點的雞肉麵" aria-label="輸入新的餐點想法"><button class="primary-btn" data-action="submit-rejection">重新幫我挑</button></div></section>`;return;}
-  root.innerHTML=`<div class="results-header"><div><h2>我先替你挑了 ${recs.length} 個</h2><p>${escapeHtml(explanation)} 店家評分也會納入排序。</p></div></div><div class="direct-order panel"><div><strong>想省點心力嗎？</strong><small>你可以自己選，也可以確認後直接點第一名。</small></div><button class="primary-btn" data-action="choose-top">直接點第一名</button></div><div class="dish-list">${recs.map((d,i)=>`<article class="panel dish-card"><div class="dish-art ${d.art}">${d.emoji}</div><div class="dish-info"><div class="dish-kicker">${i===0?"✦ 最符合你平常喜好":d.shop}</div><h3>${d.name}</h3><p>${d.shop} ・ ${d.distance} ・ 約 ${d.eta} 分鐘・目前營業</p><div class="dish-tags">${d.tags.slice(0,3).map(t=>`<span>${t}</span>`).join("")}${d.hits.slice(0,2).map(t=>`<span class="chip green">符合「${t}」</span>`).join("")}</div><div class="recommendation-why"><strong>為什麼推薦給你</strong><p>${escapeHtml(dishRecommendationReason(d))}</p><div class="review-heading">店家評價　★ ${d.reviewRating.toFixed(1)} <span>(${d.reviewCount} 則)</span></div><p class="review-summary">${escapeHtml(d.reviewSummary)}</p><small class="review-source">Demo 示意評論資料，未連接即時評論服務</small></div></div><div class="dish-meta"><span class="score">${d.score} 分</span><span class="price">$${d.price}</span><button class="choose-btn" data-action="choose" data-id="${d.id}">選這份</button></div></article>`).join("")}</div><div class="rejection-box"><button class="outline-btn" data-action="reject-all">這三個我都不想要</button>${state.rejectionMode?`<p>告訴我你現在想吃什麼，我會按你的新想法重排，也會保留過敏與忌口。</p><div class="rejection-input"><input id="rejection-input" maxlength="120" placeholder="例如：前一餐吃太油，想吃清淡雞肉麵" aria-label="輸入新的餐點想法"><button class="primary-btn" data-action="submit-rejection">重新幫我挑</button></div>`:""}</div>`;
+  const explanation=buildRecommendationExplanation(state.profile,{userRequest:state.userRequest})+(state.recommendationBroadened?" 完全符合新想法的項目不足三個，我保留最接近的結果並以相近選項補足；過敏、忌口、營業狀態及預算限制不變。":"");
+  const emptyMessages={"no-data":"目前沒有可用的餐點資料。","budget":"目前候選餐點都超出你的預算。","dietary-data":"餐點缺少過敏原或食材資料，為了安全我先不推薦。","dietary":"符合其他條件的餐點都碰到你設定的過敏或忌口。","spice":"目前沒有同時符合辣度設定的餐點。","closed":"符合條件的店家目前都沒有營業。","distance":"符合條件的餐點都超出已設定的距離。","meal-type":"目前沒有符合所選餐別的餐點。","request":"目前沒有餐點符合你剛剛提出的條件。","no-match":"目前沒有同時符合所有條件的餐點。"};
+  if(!recs.length){root.innerHTML=`<section class="panel empty-state"><div class="empty-icon">🍽️</div><h3>目前沒有符合條件又營業中的餐點</h3><p>${emptyMessages[state.emptyReason]||emptyMessages["no-match"]}我沒有放寬你的過敏、忌口、營業狀態或預算限制。你可以換個想法再找，或到偏好設定調整。</p><p class="catalog-note">${catalogSourceLabel()}</p><div class="empty-actions"><button class="outline-btn" data-action="settings">調整偏好</button><div class="rejection-input"><input id="rejection-input" maxlength="120" placeholder="換個餐點想法，例如清淡雞肉飯" aria-label="輸入新的餐點想法"><button class="primary-btn" data-action="submit-rejection">重新幫我挑</button></div></div></section>`;return;}
+  const catalogNote=catalogSourceLabel();
+  root.innerHTML=`<div class="results-header"><div><h2>我先替你挑了 ${recs.length} 個</h2><p>${escapeHtml(explanation)} 店家評分也會納入排序。</p><small class="catalog-note">${catalogNote}</small></div></div><div class="direct-order panel"><div><strong>想省點心力嗎？</strong><small>你可以自己選，也可以確認後直接點第一名。</small></div><button class="primary-btn" data-action="choose-top">直接點第一名</button></div><div class="dish-list">${recs.map((d,i)=>`<article class="panel dish-card"><div class="dish-art ${d.art}">${d.emoji||"🍽️"}</div><div class="dish-info"><div class="dish-kicker">${i===0?"✦ 最符合你平常喜好":d.shop}</div><h3>${escapeHtml(d.name)}</h3><p>${escapeHtml(d.shop)} ・ ${escapeHtml(d.distance)} ・ 約 ${d.eta} 分鐘・${d.openNow?"目前營業":"目前未營業"}</p><div class="dish-tags">${d.tags.slice(0,3).map(t=>`<span>${escapeHtml(t)}</span>`).join("")}${d.hits.slice(0,2).map(t=>`<span class="chip green">符合「${escapeHtml(t)}」</span>`).join("")}</div><div class="recommendation-why"><strong>為什麼推薦給你</strong><p>${escapeHtml(dishRecommendationReason(d))}</p><div class="review-heading">${d.reviewCount?`店家評價　★ ${d.reviewRating.toFixed(1)} <span>(${d.reviewCount} 則)</span>`:"店家評論　尚無評分"}</div><p class="review-summary">${escapeHtml(d.reviewSummary)}</p><small class="review-source">${state.catalogSource==="api"?"店家資料來源":"Demo 示意評論資料，未連接即時評論服務"}</small></div></div><div class="dish-meta"><span class="score">${d.score} 分</span><span class="price">$${d.price}</span><button class="choose-btn" data-action="choose" data-id="${d.id}">選這份</button></div></article>`).join("")}</div><div class="rejection-box"><button class="outline-btn" data-action="reject-all">這三個我都不想要</button>${state.rejectionMode?`<p>告訴我你現在想吃什麼，我會按你的新想法重排，也會保留過敏與忌口。</p><div class="rejection-input"><input id="rejection-input" maxlength="120" placeholder="例如：前一餐吃太油，想吃清淡雞肉麵" aria-label="輸入新的餐點想法"><button class="primary-btn" data-action="submit-rejection">重新幫我挑</button></div>`:""}</div>`;
 }
 function renderOrder() {
   setHeader("好選擇，剩下交給我。", "這是一筆模擬訂單，你可以推進狀態或測試配送延誤情境。", "訂單追蹤"); updateProgress(3);
@@ -134,12 +146,12 @@ function handleAction(action, target) {
   if(action==="submit-rejection"){
     const input=document.querySelector("#rejection-input");const request=input?.value.trim()||"";
     if(!request){showToast("寫下你現在想吃的方向，我就幫你重新挑。");input?.focus();return;}
-    const parsed=parseRejectedPreferences(request,dishes);state.sessionMealType=parsed.mealType||"不限";state.sessionPreferences=parsed.preferences;state.sessionRequiredTerms=parsed.requiredTerms;state.sessionRequireSpicy=parsed.requireSpicy;state.userRequest=request;state.rejectionMode=false;state.rotation=0;render();return;
+    const parsed=parseRejectedPreferences(request,state.dishes);state.sessionMealType=parsed.mealType||"不限";state.sessionPreferences=parsed.preferences;state.sessionRequiredTerms=parsed.requiredTerms;state.sessionRequireSpicy=parsed.requireSpicy;state.userRequest=request;state.rejectionMode=false;state.rotation=0;render();return;
   }
   if(action==="relax-session"){state.sessionMealType="不限";state.sessionDistance=null;state.sessionBudget=Math.min(300,state.sessionBudget+50);state.view="recommendations";render();return;}
   if(action==="refresh"){state.rotation=(state.rotation+1)%3;render();return;}
   if(action==="choose-top"){const first=getRecommendations()[0];if(!first){showToast("目前沒有符合條件又營業中的店家，我陪你放寬距離或預算再找一次。");return;}handleAction("choose",{dataset:{id:String(first.id)}});return;}
-  if(action==="choose"){state.dish=dishes.find(d=>d.id===Number(target.dataset.id));const choice=recordChoice(state.profile,state.dish);state.profile=choice.profile;persist();state.orderIndex=0;state.delay=false;state.view="order";render();return;}
+  if(action==="choose"){state.dish=state.dishes.find(d=>String(d.id)===target.dataset.id);const choice=recordChoice(state.profile,state.dish);state.profile=choice.profile;persist();state.orderIndex=0;state.delay=false;state.view="order";render();return;}
   if(action==="advance"){if(state.orderIndex<orderStages.length-1)state.orderIndex++;if(state.orderIndex===orderStages.length-1){state.view="feedback";state.rating=0;state.updatedPreference="";}render();return;}
   if(action==="delay"){state.delay=true;render();return;}
   if(action==="continue"){state.delay=false;showToast("已記下延長的等候時間。");render();return;}
@@ -162,4 +174,10 @@ document.addEventListener("click",event=>{const target=event.target.closest("[da
 document.addEventListener("keydown",event=>{if(event.key==="Enter"&&event.target.id==="rejection-input"){event.preventDefault();handleAction("submit-rejection",event.target);}});
 document.querySelector("#today-label").textContent=new Intl.DateTimeFormat("zh-TW",{weekday:"long",month:"long",day:"numeric"}).format(new Date());
 render();
-if(state.alarmStatus==="pending"&&localStorage.getItem(promptShownKey)!=="shown"){localStorage.setItem(promptShownKey,"shown");openMealPrompt();}
+async function initializeDishData(){
+  const catalog=await resolveDishCatalog(window.mealDataProvider,mockDishData);
+  state.dishes=catalog.dishes;state.catalogSource=catalog.source;state.catalogReason=catalog.reason;
+  render();
+  if(state.alarmStatus==="pending"&&localStorage.getItem(promptShownKey)!=="shown"){localStorage.setItem(promptShownKey,"shown");openMealPrompt();}
+}
+initializeDishData();
