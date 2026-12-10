@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import logic from "../logic.js";
-const { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder } = logic;
+const { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule } = logic;
 
 const profile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], noSpicy: true, mealType: "不限", soft: { 清淡: 0.8, 熱食: 0.7, 微甜: 0.5 } };
 const sampleDishes = [
@@ -81,4 +81,22 @@ test("location reminder enforces a 30 minute cooldown after a trigger", () => {
   const settings = { enabled: true, permission: "granted", event: "arrive-work", alarmStatus: "pending", lastTriggeredAt: 1_000_000 };
   assert.equal(evaluateLocationReminder(settings, { type: "arrive-work", stableMinutes: 2 }, 1_000_000 + 29 * 60_000).reason, "cooldown");
   assert.equal(evaluateLocationReminder(settings, { type: "arrive-work", stableMinutes: 2 }, 1_000_000 + 30 * 60_000).triggered, true);
+});
+
+test("first-use meal schedule uses the suggested Taiwan meal windows", () => {
+  assert.deepEqual(resolveMealSchedule({}), {
+    breakfast: { label: "早餐", start: "07:00", end: "09:00" },
+    lunch: { label: "午餐", start: "12:00", end: "13:00" },
+    dinner: { label: "晚餐", start: "18:00", end: "20:00" },
+    lateNight: { label: "宵夜", start: "21:30", end: "01:00" }
+  });
+});
+
+test("custom meal windows take priority and meal history adjusts only recorded meals", () => {
+  const inferred = resolveMealSchedule({ mealHistory: [{ meal: "lunch", time: "12:10" }, { meal: "lunch", time: "12:40" }] });
+  assert.deepEqual({ start: inferred.lunch.start, end: inferred.lunch.end }, { start: "12:10", end: "13:10" });
+  assert.equal(inferred.lunch.inferred, true);
+  assert.deepEqual({ start: inferred.dinner.start, end: inferred.dinner.end }, { start: "18:00", end: "20:00" });
+  const custom = resolveMealSchedule({ mealScheduleCustomized: true, mealSchedule: { lunch: { label: "午餐", start: "11:00", end: "12:00" } } });
+  assert.equal(custom.lunch.start, "11:00");
 });

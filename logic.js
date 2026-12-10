@@ -80,5 +80,28 @@ function evaluateLocationReminder(settings, event, now = Date.now()) {
   if (now - lastTriggeredAt < 30 * 60 * 1000) return { triggered: false, reason: "cooldown" };
   return { triggered: true, reason: "matched" };
 }
-return { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder };
+
+const defaultMealSchedule = {
+  breakfast: { label: "早餐", start: "07:00", end: "09:00" },
+  lunch: { label: "午餐", start: "12:00", end: "13:00" },
+  dinner: { label: "晚餐", start: "18:00", end: "20:00" },
+  lateNight: { label: "宵夜", start: "21:30", end: "01:00" }
+};
+
+function resolveMealSchedule(profile = {}) {
+  if (profile.mealScheduleCustomized && profile.mealSchedule) return profile.mealSchedule;
+  const schedule = structuredClone(defaultMealSchedule);
+  const history = profile.mealHistory || [];
+  for (const key of Object.keys(schedule)) {
+    const minutes = history.filter((item) => item.meal === key && /^\d{2}:\d{2}$/.test(item.time || ""))
+      .map((item) => { const [hours, mins] = item.time.split(":").map(Number); return hours * 60 + mins; })
+      .sort((a, b) => a - b);
+    if (!minutes.length) continue;
+    const center = minutes[Math.floor(minutes.length / 2)];
+    const format = (value) => { const normalized = (value + 1440) % 1440; return `${String(Math.floor(normalized / 60)).padStart(2, "0")}:${String(normalized % 60).padStart(2, "0")}`; };
+    schedule[key] = { ...schedule[key], start: format(center - 30), end: format(center + 30), inferred: true };
+  }
+  return schedule;
+}
+return { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule };
 });
