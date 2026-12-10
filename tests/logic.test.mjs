@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import logic from "../logic.js";
-const { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, createDialogueState, applyDialogueTurn } = logic;
+const { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = logic;
 
 const profile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], noSpicy: true, mealType: "不限", soft: { 清淡: 0.8, 熱食: 0.7, 微甜: 0.5 } };
 const sampleDishes = [
@@ -156,53 +156,32 @@ test("meal-time prediction combines historical median and today's prior meal int
   assert.equal(dinner.start, "18:48");
 });
 
-test("conversation captures structured answers and preserves its step on off-topic replies", () => {
-  let conversation = createDialogueState();
-  let result = applyDialogueTurn(conversation, "飯類");
-  conversation = result.state;
-  assert.equal(conversation.step, "distance");
-  assert.equal(conversation.slots.mealType, "飯類");
-  result = applyDialogueTurn(conversation, "今天天氣不錯");
-  conversation = result.state;
-  assert.equal(result.reason, "off-topic");
-  assert.equal(conversation.step, "distance");
-  assert.equal(conversation.slots.mealType, "飯類");
-  assert.equal(conversation.offTopicCount, 1);
-  result = applyDialogueTurn(conversation, "附近 1 公里");
-  conversation = result.state;
-  assert.equal(conversation.step, "hardConstraints");
-  assert.equal(conversation.slots.maxDistanceKm, 1);
-  conversation = applyDialogueTurn(conversation, "目前都正確").state;
-  assert.equal(conversation.step, "preferences");
-  result = applyDialogueTurn(conversation, "清淡、少糖");
-  conversation = result.state;
-  assert.equal(conversation.step, "budget");
-  assert.deepEqual(conversation.slots.preferences, ["清淡", "少糖"]);
+test("new food preferences are parsed only as a rejection recovery input", () => {
+  assert.deepEqual(parseRejectedPreferences("清淡一點的雞肉麵"), {
+    mealType: "麵食", preferences: ["清淡"], requiredTerms: ["雞肉"]
+  });
+  const oilyMeal = parseRejectedPreferences("前一餐吃太油，想吃清爽一點");
+  assert.deepEqual(oilyMeal.preferences, ["清淡", "少油"]);
+  assert.equal(oilyMeal.mealType, null);
 });
 
-test("conversation can skip, resume after reload, finish, and restart without losing the main flow", () => {
-  let conversation = createDialogueState();
-  conversation = applyDialogueTurn(conversation, "隨便").state;
-  const resumed = JSON.parse(JSON.stringify(conversation));
-  assert.equal(resumed.step, "distance");
-  conversation = applyDialogueTurn(resumed, "距離不限").state;
-  conversation = applyDialogueTurn(conversation, "目前都正確").state;
-  conversation = applyDialogueTurn(conversation, "都可以").state;
-  conversation = applyDialogueTurn(conversation, "沿用平常預算").state;
-  assert.equal(conversation.step, "ready");
-  assert.equal(applyDialogueTurn(conversation, "開始推薦").accepted, true);
-  const restarted = applyDialogueTurn(conversation, "重來").state;
-  assert.equal(restarted.step, "mealType");
-  assert.equal(restarted.slots.mealType, null);
+test("rejection filters to the requested food while retaining safety constraints", () => {
+  const parsed = parseRejectedPreferences("雞肉飯");
+  const results = rankDishes(sampleDishes, profile, { requiredTerms: parsed.requiredTerms });
+  assert.deepEqual(results.map(dish => dish.id), [1]);
+  assert.equal(rankDishes(sampleDishes, { ...profile, allergies: ["花生", "雞肉"] }, { requiredTerms: parsed.requiredTerms }).length, 0);
 });
 
-test("conversation treats newly stated allergies as hard restrictions and supports skipping the prompt", () => {
-  let conversation = createDialogueState({ allergies: ["花生"], avoid: ["羊肉"] });
-  conversation = applyDialogueTurn(conversation, "飯類").state;
-  conversation = applyDialogueTurn(conversation, "距離不限").state;
-  conversation = applyDialogueTurn(conversation, "補充限制").state;
-  assert.equal(conversation.step, "extraRestrictions");
-  conversation = applyDialogueTurn(conversation, "魚類過敏").state;
-  assert.deepEqual(conversation.slots.extraRestrictions, ["魚類"]);
-  assert.equal(conversation.step, "preferences");
+test("recommendation explanation refers to saved preferences, feedback, or the new request", () => {
+  assert.match(buildRecommendationExplanation(profile), /清淡/);
+  assert.match(buildRecommendationExplanation({ ...profile, feedbackHistory: [{ reason: "太油" }] }), /上一餐回饋覺得太油/);
+  assert.match(buildRecommendationExplanation(profile, { userRequest: "清淡雞肉麵" }), /清淡雞肉麵/);
+});
+
+test("simple meal rating is stored and a negative response lowers that dish", () => {
+  const good = applyFeedback(profile, "", 1, 5).profile;
+  assert.equal(good.feedbackHistory.at(-1).rating, 5);
+  const poor = applyFeedback(profile, "", 1, 1).profile;
+  assert.equal(poor.dishFeedback.at(-1).reason, "整體不合口味");
+  assert.ok(rankDishes(sampleDishes, poor).find(dish => dish.id === 1).score < rankDishes(sampleDishes, profile).find(dish => dish.id === 1).score);
 });

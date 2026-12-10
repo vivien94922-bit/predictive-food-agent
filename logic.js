@@ -17,6 +17,7 @@ function rankDishes(dishes, profile, options = {}) {
     preferences[key] = Math.max(preferences[key] || 0, 0.72);
   });
   const allowedTypes = mealTypeTerms[profile.mealType];
+  const requiredTerms = options.requiredTerms || [];
   const weights = { taste: 0.45, price: 0.2, time: 0.15, distance: 0.2, ...(profile.rankingWeights || {}) };
   if ((preferences["快速送達"] || 0) > 0) { const extra = Math.min(0.1, preferences["快速送達"] * 0.1); weights.time += extra; weights.taste -= extra; }
   const weightTotal = Object.values(weights).reduce((sum, value) => sum + Math.max(0, value), 0) || 1;
@@ -28,6 +29,7 @@ function rankDishes(dishes, profile, options = {}) {
     .filter((dish) => dish.openNow !== false)
     .filter((dish) => profile.maxDistanceKm == null || Number.parseFloat(dish.distanceKm ?? dish.distance) <= profile.maxDistanceKm)
     .filter((dish) => !allowedTypes || allowedTypes.some((term) => dish.name.includes(term)))
+    .filter((dish) => requiredTerms.every((term) => [dish.name, ...(dish.ingredients || []), ...(dish.tags || [])].some(value => String(value).includes(term))))
     .map((dish) => {
       const hits = dish.tags.filter((tag) => (preferences[tag] || 0) >= 0.35)
         .map((tag) => ({ tag, weight: preferences[tag] }));
@@ -37,7 +39,7 @@ function rankDishes(dishes, profile, options = {}) {
       const distanceKm = Number.parseFloat(dish.distanceKm ?? dish.distance) || 0;
       const distance = Math.max(0, 1 - distanceKm / 3);
       const dishSignals = (profile.dishFeedback || []).filter((item) => item.dishId === dish.id);
-      const penalty = dishSignals.reduce((sum, item) => sum + (item.reason === "不喜歡口感" ? 0.12 : item.reason === "份量不合" ? 0.08 : 0), 0);
+      const penalty = dishSignals.reduce((sum, item) => sum + (item.reason === "不喜歡口感" || item.reason === "整體不合口味" ? 0.12 : item.reason === "份量不合" ? 0.08 : 0), 0);
       const weightedScore = (taste * weights.taste + price * weights.price + time * weights.time + distance * weights.distance) / weightTotal;
       return { ...dish, distanceKm, score: Math.round(Math.max(0, weightedScore - penalty) * 100), hits: hits.sort((a, b) => b.weight - a.weight).map((item) => item.tag) };
     })
@@ -51,6 +53,7 @@ function applyFeedback(profile, reason, dishId = null, rating = 0, note = "") {
   const next = { ...profile, soft: { ...(profile.soft || {}) }, dishFeedback: [...(profile.dishFeedback || [])] };
   const messages = {
     太甜: "甜度偏好已降低，會少推薦偏甜的餐點。",
+    太油: "記下你上一餐覺得太油，這次會優先推薦清淡少油的選項。",
     太貴: "價格敏感度已提高，會優先推薦更符合預算的選項。",
     太慢: "等待時間偏好已調低，會優先推薦較快送達的餐點。",
     不夠清淡: "清淡偏好已提高，會更優先推薦清爽餐點。",
@@ -58,12 +61,14 @@ function applyFeedback(profile, reason, dishId = null, rating = 0, note = "") {
     份量不合: "已記下你對份量的回饋，之後會優先找更合適的餐點。"
   };
   if (reason === "太甜") next.soft["微甜"] = Math.max(0, (next.soft["微甜"] ?? 0.1) - 0.2);
+  if (reason === "太油") { next.soft["少油"] = Math.min(1, (next.soft["少油"] ?? 0.5) + 0.25); next.soft["清淡"] = Math.min(1, (next.soft["清淡"] ?? 0.5) + 0.15); }
   if (reason === "不夠清淡") next.soft["清淡"] = Math.min(1, (next.soft["清淡"] ?? 0.5) + 0.2);
   if (reason === "太貴") next.priceSensitivity = Math.min(1, (next.priceSensitivity || 0) + 0.25);
   if (reason === "太慢") next.soft["快速送達"] = Math.min(1, (next.soft["快速送達"] || 0) + 0.25);
   if (["不喜歡口感", "份量不合"].includes(reason) && dishId !== null) next.dishFeedback.push({ dishId, reason });
+  if (rating > 0 && rating <= 2 && dishId !== null) next.dishFeedback.push({ dishId, reason: "整體不合口味" });
   next.feedbackHistory = [...(next.feedbackHistory || []), { reason, dishId, rating, note, createdAt: new Date().toISOString() }];
-  return { profile: next, message: messages[reason] || "已記下這次回饋，之後會參考你的評價調整推薦。" };
+  return { profile: next, message: messages[reason] || (rating >= 4 ? "記下了，之後會多留意這道餐點的風味特徵。" : rating > 0 ? "記下了這次的感受，下次推薦會再調整。" : "已記下這次回饋，之後會參考你的評價調整推薦。") };
 }
 function recordChoice(profile, dish) {
   const next = { ...profile, soft: { ...(profile.soft || {}) }, choiceCounts: { ...(profile.choiceCounts || {}) } };
@@ -96,69 +101,26 @@ const defaultMealSchedule = {
   lateNight: { label: "宵夜", start: "21:30", end: "01:00" }
 };
 
-const dialoguePrompts = {
-  mealType: "今天想吃哪一類？可以回飯類、麵食、輕食，或說都可以。",
-  distance: "你希望店家離你多遠？附近 1 公里內、可到 2 公里，或距離不限？我也會先確認店家有營業。",
-  hardConstraints: "我會先遵守你的過敏與忌口。還有其他一定要避開的食材嗎？",
-  extraRestrictions: "可以告訴我過敏或不能吃的食材；這些會當成硬限制排除。",
-  preferences: "口味上有特別想法嗎？可回清淡、熱食、濃郁、少糖，也可以說都可以。",
-  budget: "今天預算大約多少？可輸入 100 到 300 元，或說沿用平常預算。",
-  ready: "需求整理好了。要我依照這些條件開始推薦嗎？"
-};
-
-function createDialogueState(profile = {}) {
-  const restrictions = [...(profile.allergies || []).map((item) => `${item}過敏`), ...(profile.avoid || []).map((item) => `不吃${item}`), ...(profile.noSpicy ? ["不吃辣"] : [])];
-  const initialPrompt = `${dialoguePrompts.mealType}${restrictions.length ? `我也會記得你設定的${restrictions.join("、")}。` : ""}`;
-  return { step: "mealType", profileContext: { allergies: [...(profile.allergies || [])], avoid: [...(profile.avoid || [])] }, slots: { mealType: null, maxDistanceKm: null, extraRestrictions: [], preferences: [], budget: null }, turns: [{ role: "assistant", text: initialPrompt }], offTopicCount: 0 };
+function parseRejectedPreferences(input, dishes = []) {
+  const text = String(input || "").trim();
+  const mealType = /麵/.test(text) ? "麵食" : /飯|便當|丼/.test(text) ? "飯類" : /沙拉|三明治|輕食/.test(text) ? "輕食" : null;
+  const preferences = [...new Set(["清淡", "少油", "熱食", "日式", "濃郁", "快速送達", "微甜", "湯品", "超值"].filter(tag => text.includes(tag)))];
+  if (/太油|油膩|清爽/.test(text)) preferences.push("清淡", "少油");
+  const preferenceSet = new Set(preferences);
+  const categoryWords = ["麵食", "飯類", "輕食", "便當", "丼", "沙拉", "三明治", "牛肉", "雞肉", "羊肉", "鮭魚", "魚類", "雞胸", "湯", "咖哩"];
+  const terms = [...new Set(dishes.flatMap(dish => [dish.name, ...(dish.ingredients || []), ...(dish.tags || [])]))]
+    .filter(term => term.length >= 2 && text.includes(term) && !preferenceSet.has(term) && !["清淡", "少油", "熱食", "日式", "濃郁", "快速送達", "微甜", "湯品", "超值"].includes(term));
+  for (const word of categoryWords) if (text.includes(word) && !terms.includes(word)) terms.push(word);
+  return { mealType, preferences: [...new Set(preferences)], requiredTerms: terms };
 }
 
-function applyDialogueTurn(current = createDialogueState(), input = "") {
-  const text = String(input).trim();
-  if (/重來|重新開始|重新回答/.test(text)) return { state: createDialogueState(current?.profileContext), accepted: true, ready: false, reason: "restart" };
-  const state = { ...current, slots: { ...current.slots, extraRestrictions: [...(current.slots?.extraRestrictions || [])], preferences: [...(current.slots?.preferences || [])] }, turns: [...(current.turns || [])] };
-  if (!text) return { state, accepted: false, ready: state.step === "ready", reason: "empty" };
-  state.turns.push({ role: "user", text });
-  const lower = text.toLowerCase();
-  const skip = /都可以|隨便|不限|跳過|沒有特別|沿用平常/.test(text);
-  let accepted = false;
-  if (state.step === "mealType") {
-    const type = /不想|不要|不吃/.test(text) ? null : ["飯類", "麵食", "輕食"].find((item) => text.includes(item.replace("類", "")) || text.includes(item));
-    if (type || skip) { state.slots.mealType = type || "不限"; state.step = "distance"; accepted = true; }
-  } else if (state.step === "distance") {
-    if (/附近|一公里|1公里|不要太遠/.test(text)) { state.slots.maxDistanceKm = 1; state.step = "hardConstraints"; accepted = true; }
-    else if (/兩公里|二公里|2公里|可遠一點/.test(text)) { state.slots.maxDistanceKm = 2; state.step = "hardConstraints"; accepted = true; }
-    else if (skip || /距離不限|都行/.test(text)) { state.slots.maxDistanceKm = null; state.step = "hardConstraints"; accepted = true; }
-  } else if (state.step === "hardConstraints") {
-    if (/補充|還有|新增/.test(text)) { state.step = "extraRestrictions"; accepted = true; }
-    else if (/沒有|目前.*正確|都對|沒其他|不用/.test(text)) { state.step = "preferences"; accepted = true; }
-    else {
-      const restrictions = ["花生", "羊肉", "魚類", "乳製品", "芝麻", "大豆", "小麥", "辣", "香菜"].filter((item) => text.includes(item));
-      if (restrictions.length && /過敏|不吃|不能吃|忌口|避開/.test(text)) { state.slots.extraRestrictions.push(...restrictions); state.step = "preferences"; accepted = true; }
-    }
-  } else if (state.step === "extraRestrictions") {
-    const restrictions = ["花生", "羊肉", "魚類", "乳製品", "芝麻", "大豆", "小麥", "辣", "香菜"].filter((item) => text.includes(item));
-    if (restrictions.length && /過敏|不吃|不能吃|忌口|避開/.test(text)) { state.slots.extraRestrictions.push(...restrictions); state.step = "preferences"; accepted = true; }
-    else if (/沒有|完成|就這些|略過|不用/.test(text)) { state.step = "preferences"; accepted = true; }
-  } else if (state.step === "preferences") {
-    const matches = [["清淡", /清淡|清爽/], ["熱食", /熱食|熱的/], ["濃郁", /濃郁|重口味/], ["少糖", /少糖|不甜|低糖/], ["少油", /少油|清爽/]].filter(([, pattern]) => pattern.test(text)).map(([key]) => key);
-    if (matches.length || skip) { state.slots.preferences = matches; state.step = "budget"; accepted = true; }
-  } else if (state.step === "budget") {
-    const amount = text.match(/\d{2,3}/)?.[0];
-    if (amount && Number(amount) >= 100 && Number(amount) <= 300) { state.slots.budget = Number(amount); state.step = "ready"; accepted = true; }
-    else if (skip) { state.slots.budget = null; state.step = "ready"; accepted = true; }
-  } else if (state.step === "ready" && /推薦|開始|好|可以|是|幫我選|直接點|第一名/.test(text)) {
-    accepted = true;
-  }
-  if (accepted) {
-    state.offTopicCount = 0;
-    state.turns.push({ role: "assistant", text: dialoguePrompts[state.step] || dialoguePrompts.ready });
-  } else {
-    state.offTopicCount = (state.offTopicCount || 0) + 1;
-    const recovery = state.offTopicCount >= 2 ? "也可以點下方選項，或說「跳過」沿用平常設定。" : "";
-    state.turns.push({ role: "assistant", text: `我先把今天找餐的需求完成。${dialoguePrompts[state.step] || dialoguePrompts.ready}${recovery}` });
-  }
-  state.turns = state.turns.slice(-20);
-  return { state, accepted, ready: state.step === "ready", reason: accepted ? "accepted" : "off-topic" };
+function buildRecommendationExplanation(profile = {}, options = {}) {
+  if (options.userRequest) return `你剛剛提到「${options.userRequest}」，我依這個新想法重新篩選，同時保留你的過敏、忌口和預算限制。`;
+  const lastFeedback = [...(profile.feedbackHistory || [])].reverse().find(item => item.reason);
+  if (lastFeedback?.reason === "太油") return "你上一餐回饋覺得太油，所以這餐我把清淡、少油的選項排前面；過敏和忌口也會繼續替你守住。";
+  if (lastFeedback?.reason === "不夠清淡") return "你上次希望吃得清淡一點，這餐我先把清爽少油的選項排前面。";
+  const preferred = Object.entries(profile.soft || {}).filter(([, weight]) => weight >= 0.6).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([tag]) => tag);
+  return preferred.length ? `我沿用你平常喜歡的${preferred.join("、")}，先確認店家有營業，再按距離、價格和送達時間替你排前三名。` : "我先遵守你設定的飲食限制，確認店家有營業，再替你排出前三名。";
 }
 
 function resolveMealSchedule(profile = {}, options = {}) {
@@ -233,5 +195,5 @@ function resolveMealSchedule(profile = {}, options = {}) {
   }
   return schedule;
 }
-return { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, createDialogueState, applyDialogueTurn };
+return { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, parseRejectedPreferences, buildRecommendationExplanation };
 });
