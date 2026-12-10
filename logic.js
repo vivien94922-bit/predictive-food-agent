@@ -88,6 +88,51 @@ const defaultMealSchedule = {
   lateNight: { label: "宵夜", start: "21:30", end: "01:00" }
 };
 
+const dialoguePrompts = {
+  mealType: "今天想吃哪一類？可以回飯類、麵食、輕食，或說都可以。",
+  preferences: "口味上有特別想法嗎？可回清淡、熱食、濃郁、少糖，也可以說都可以。",
+  budget: "今天預算大約多少？可輸入 100 到 300 元，或說沿用平常預算。",
+  ready: "需求整理好了。要我依照這些條件開始推薦嗎？"
+};
+
+function createDialogueState() {
+  return { step: "mealType", slots: { mealType: null, preferences: [], budget: null }, turns: [{ role: "assistant", text: dialoguePrompts.mealType }], offTopicCount: 0 };
+}
+
+function applyDialogueTurn(current = createDialogueState(), input = "") {
+  const text = String(input).trim();
+  if (/重來|重新開始|重新回答/.test(text)) return { state: createDialogueState(), accepted: true, ready: false, reason: "restart" };
+  const state = { ...current, slots: { ...current.slots, preferences: [...(current.slots?.preferences || [])] }, turns: [...(current.turns || [])] };
+  if (!text) return { state, accepted: false, ready: state.step === "ready", reason: "empty" };
+  state.turns.push({ role: "user", text });
+  const lower = text.toLowerCase();
+  const skip = /都可以|隨便|不限|跳過|沒有特別|沿用平常/.test(text);
+  let accepted = false;
+  if (state.step === "mealType") {
+    const type = /不想|不要|不吃/.test(text) ? null : ["飯類", "麵食", "輕食"].find((item) => text.includes(item.replace("類", "")) || text.includes(item));
+    if (type || skip) { state.slots.mealType = type || "不限"; state.step = "preferences"; accepted = true; }
+  } else if (state.step === "preferences") {
+    const matches = [["清淡", /清淡|清爽/], ["熱食", /熱食|熱的/], ["濃郁", /濃郁|重口味/], ["少糖", /少糖|不甜|低糖/], ["少油", /少油|清爽/]].filter(([, pattern]) => pattern.test(text)).map(([key]) => key);
+    if (matches.length || skip) { state.slots.preferences = matches; state.step = "budget"; accepted = true; }
+  } else if (state.step === "budget") {
+    const amount = text.match(/\d{2,3}/)?.[0];
+    if (amount && Number(amount) >= 100 && Number(amount) <= 300) { state.slots.budget = Number(amount); state.step = "ready"; accepted = true; }
+    else if (skip) { state.slots.budget = null; state.step = "ready"; accepted = true; }
+  } else if (state.step === "ready" && /推薦|開始|好|可以|是/.test(text)) {
+    accepted = true;
+  }
+  if (accepted) {
+    state.offTopicCount = 0;
+    state.turns.push({ role: "assistant", text: dialoguePrompts[state.step] || dialoguePrompts.ready });
+  } else {
+    state.offTopicCount = (state.offTopicCount || 0) + 1;
+    const recovery = state.offTopicCount >= 2 ? "也可以點下方選項，或說「跳過」沿用平常設定。" : "";
+    state.turns.push({ role: "assistant", text: `我先把今天找餐的需求完成。${dialoguePrompts[state.step] || dialoguePrompts.ready}${recovery}` });
+  }
+  state.turns = state.turns.slice(-20);
+  return { state, accepted, ready: state.step === "ready", reason: accepted ? "accepted" : "off-topic" };
+}
+
 function resolveMealSchedule(profile = {}, options = {}) {
   if (profile.mealScheduleCustomized && profile.mealSchedule) return profile.mealSchedule;
   const schedule = structuredClone(defaultMealSchedule);
@@ -160,5 +205,5 @@ function resolveMealSchedule(profile = {}, options = {}) {
   }
   return schedule;
 }
-return { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule };
+return { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, createDialogueState, applyDialogueTurn };
 });

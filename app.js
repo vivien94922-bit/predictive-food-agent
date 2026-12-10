@@ -1,4 +1,4 @@
-const { rankDishes, applyFeedback, recordChoice, resolveMealSchedule } = window.MealLogic;
+const { rankDishes, applyFeedback, recordChoice, resolveMealSchedule, createDialogueState, applyDialogueTurn } = window.MealLogic;
 
 const dishes = [
   { id: 1, name: "舒肥雞胸溫沙拉", shop: "日常食光・健康餐盒", price: 175, eta: 22, distance: "0.8 km", emoji: "🥗", art: "sage", tags: ["清淡", "少油", "高蛋白", "熱食"], allergens: [], spicy: false, sweetness: 0 },
@@ -16,6 +16,8 @@ const dishes = [
 const defaultProfile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], mealHistory: [], mealScheduleCustomized: false, soft: { "清淡": 0.86, "少油": 0.62, "熱食": 0.72, "日式": 0.5, "微甜": 0.08, "濃郁": 0.18 }, noSpicy: false, mealType: "不限" };
 const saved = JSON.parse(localStorage.getItem("shike-demo-profile") || "null");
 const state = { view: "home", profile: saved || structuredClone(defaultProfile), sessionBudget: (saved || defaultProfile).budget, sessionPreferences: [], sessionMealType: null, dish: null, orderIndex: 0, delay: false, rating: 0, reason: "", note: "", updatedPreference: "", rotation: 0 };
+const dialogueKey = "shike-demo-active-dialogue";
+state.conversation = JSON.parse(localStorage.getItem(dialogueKey) || "null");
 state.profile.locationReminder ||= { enabled: false, permission: "not-requested", event: "arrive-work", lastTriggeredAt: 0 };
 state.profile.calendarConnection ||= { connected: false, permission: "not-requested" };
 const alarmKey = `shike-demo-alarm-${new Date().toISOString().slice(0,10)}`;
@@ -46,7 +48,11 @@ function renderHome() {
 }
 function renderNeeds() {
   setHeader("今天有什麼特別想吃的？", "我已經帶入你的飲食限制與偏好，只需補充今天不同的地方。", "確認需求"); updateProgress(1);
-  root.innerHTML = `<div class="flow-layout"><section class="panel flow-panel"><h2 class="flow-title">今天的需求</h2><p class="flow-lead">不想回答也沒關係，我會先依照平常偏好幫你找。</p>
+  state.conversation ||= createDialogueState();
+  const quickReplies = { mealType: ["飯類", "麵食", "輕食", "都可以"], preferences: ["清淡、熱食", "少糖", "濃郁", "都可以"], budget: ["150 元", "200 元", "250 元", "沿用平常預算"], ready: ["開始推薦", "重來"] }[state.conversation.step] || [];
+  if (state.conversation.offTopicCount >= 2 && !quickReplies.includes("重來")) quickReplies.push("重來");
+  const chatPanel = `<section class="panel conversation-panel"><div class="conversation-heading"><strong>今天的需求對話</strong><small>離題也沒關係，我會接回目前問題；進度暫存在這台裝置。此 Demo 使用規則模擬，未呼叫 LLM。</small></div><div class="conversation-messages" aria-live="polite">${state.conversation.turns.map(turn=>`<div class="chat-bubble ${turn.role}">${escapeHtml(turn.text)}</div>`).join("")}</div><div class="conversation-quick-replies">${quickReplies.map(reply=>`<button class="choice" data-action="dialogue-reply" data-value="${escapeHtml(reply)}">${escapeHtml(reply)}</button>`).join("")}</div><div class="conversation-compose"><input id="dialogue-input" type="text" maxlength="240" placeholder="輸入你的回答" aria-label="輸入需求回覆"><button class="primary-btn" data-action="dialogue-send">送出</button></div>${state.conversation.step==="ready"?`<button class="primary-btn dialogue-next" data-action="dialogue-recommend">帶入需求並開始推薦 →</button>`:""}</section>`;
+  root.innerHTML = `${chatPanel}<div class="flow-layout"><section class="panel flow-panel"><h2 class="flow-title">今天的需求</h2><p class="flow-lead">不想回答也沒關係，我會先依照平常偏好幫你找。</p>
     <div class="form-group"><div class="form-label">想吃哪一類 <small>可略過</small></div><div class="choice-row" data-choice="mealType">${["不限", "飯類", "麵食", "輕食"].map(x => `<button class="choice ${state.profile.mealType === x ? "selected" : ""}" data-value="${x}">${x}</button>`).join("")}</div></div>
     <div class="form-group"><div class="form-label">今天的口味方向 <small>可複選・軟偏好</small></div><div class="choice-row" data-choice="todayTaste">${["清淡一點", "想吃熱食", "來點濃郁", "少糖"].map((x,i)=>`<button class="choice ${i<2?"selected":""}" data-value="${["清淡","熱食","濃郁","少糖"][i]}">${x}</button>`).join("")}</div></div>
     <div class="form-group"><div class="form-label">今天的預算 <small>本次推薦上限</small></div><div class="budget-control"><span class="inline-note">$100</span><input id="budget-range" type="range" min="100" max="300" step="10" value="${state.sessionBudget}" aria-label="今天預算上限"><span class="budget-value" id="budget-value">$${state.sessionBudget}</span></div></div>
@@ -89,13 +95,15 @@ function handleAction(action, target) {
   if(action==="close-modal"){closeModal();return;}
   if(action==="save-settings"){const previousSchedule=resolveMealSchedule(state.profile);const nextSchedule={};for(const [key,meal] of Object.entries(previousSchedule)){nextSchedule[key]={...meal,start:document.querySelector(`#meal-${key}-start`).value,end:document.querySelector(`#meal-${key}-end`).value};}const scheduleChanged=Object.keys(nextSchedule).some(key=>nextSchedule[key].start!==previousSchedule[key].start||nextSchedule[key].end!==previousSchedule[key].end);state.profile.mealSchedule=nextSchedule;state.profile.mealScheduleCustomized=document.querySelector("#meal-schedule-custom").checked||scheduleChanged;state.profile.allergies=document.querySelector("#allergy-peanut").checked?["花生"]:[];state.profile.avoid=document.querySelector("#avoid-lamb").checked?["羊肉"]:[];state.profile.noSpicy=document.querySelector("#no-spicy").checked;state.profile.locationReminder={...state.profile.locationReminder,enabled:document.querySelector("#location-enabled").checked,permission:document.querySelector("#location-permission").value,event:document.querySelector("#location-event").value};const calendarPermission=document.querySelector("#calendar-permission").value;state.profile.calendarConnection={permission:calendarPermission,connected:document.querySelector("#calendar-connected").checked&&calendarPermission==="granted"};persist();closeModal();render();showToast("偏好已儲存");return;}
   if(action==="budget-setting"){state.profile.budget=Number(target.dataset.value);openSettings();return;}
-  if(action==="start"){state.sessionBudget=state.profile.budget;state.sessionMealType=null;state.sessionPreferences=[];state.view="needs";render();return;}
+  if(action==="start"){state.sessionBudget=state.profile.budget;state.sessionMealType=null;state.sessionPreferences=[];state.conversation ||= createDialogueState();state.view="needs";render();return;}
   if(action==="snooze"){setAlarmStatus("snoozed");render();showToast("好，已記錄延後 15 分鐘（Demo 模擬）。");return;}
   if(action==="simulate-location"){const settings={...state.profile.locationReminder,alarmStatus:state.alarmStatus};const outcome=window.MealLogic.evaluateLocationReminder(settings,{type:settings.event,stableMinutes:2});if(outcome.triggered){settings.lastTriggeredAt=Date.now();state.profile.locationReminder=settings;persist();showToast("地點條件成立，已觸發一次模擬提醒。");}else{const messages={disabled:"請先在偏好設定中開啟位置提醒。",permission:"尚未取得定位同意；拒絕或未詢問時不會使用位置。","event-mismatch":"目前地點事件不符合提醒設定。",unstable:"位置事件尚未穩定 2 分鐘。","alarm-closed":"這個用餐時段已略過或記錄吃過，不再提醒。",cooldown:"剛才已提醒過，30 分鐘內不會重複打擾。"};showToast(messages[outcome.reason]||"目前不符合提醒條件。");}return;}
   if(action==="ate"){setAlarmStatus("ate");const now=new Date();state.profile.mealHistory=[...(state.profile.mealHistory||[]),{meal:"lunch",time:`${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")}`,dayKey:`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`,dayType:now.getDay()===0||now.getDay()===6?"weekend":"weekday",createdAt:now.toISOString()}];persist();render();showToast("已記錄今天這餐吃過了。");return;}
   if(action==="record-meal"){const now=new Date();const time=document.querySelector("#meal-log-time").value;const [hours,minutes]=time.split(":").map(Number);const recordedAt=new Date(now);recordedAt.setHours(hours,minutes,0,0);state.profile.mealHistory=[...(state.profile.mealHistory||[]),{meal:document.querySelector("#meal-log-type").value,time,dayKey:`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`,dayType:now.getDay()===0||now.getDay()===6?"weekend":"weekday",createdAt:recordedAt.toISOString()}];persist();render();showToast("已記錄用餐時間，餐時建議已更新。");return;}
   if(action==="needs"){state.view="needs";render();return;}
-  if(action==="recommend"){state.sessionPreferences=[...document.querySelectorAll('[data-choice="todayTaste"] .choice.selected')].map(x=>x.dataset.value);state.rotation=0;state.view="recommendations";render();return;}
+  if(action==="recommend"){state.sessionPreferences=[...document.querySelectorAll('[data-choice="todayTaste"] .choice.selected')].map(x=>x.dataset.value);state.rotation=0;state.conversation=null;localStorage.removeItem(dialogueKey);state.view="recommendations";render();return;}
+  if(action==="dialogue-send"||action==="dialogue-reply"){const input=document.querySelector("#dialogue-input");const reply=action==="dialogue-reply"?target.dataset.value:input.value;const result=applyDialogueTurn(state.conversation,reply);state.conversation=result.state;localStorage.setItem(dialogueKey,JSON.stringify(state.conversation));if(result.reason==="restart")localStorage.setItem(dialogueKey,JSON.stringify(state.conversation));render();if(input)document.querySelector("#dialogue-input")?.focus();return;}
+  if(action==="dialogue-recommend"){const slots=state.conversation?.slots||{};state.sessionMealType=slots.mealType||null;state.sessionPreferences=slots.preferences||[];state.sessionBudget=slots.budget||state.profile.budget;state.rotation=0;state.conversation=null;localStorage.removeItem(dialogueKey);state.view="recommendations";render();return;}
   if(action==="relax-session"){state.sessionMealType=null;state.sessionBudget=Math.min(300,state.sessionBudget+50);state.view="recommendations";render();return;}
   if(action==="refresh"){state.rotation=(state.rotation+1)%3;render();return;}
   if(action==="choose"){state.dish=dishes.find(d=>d.id===Number(target.dataset.id));const choice=recordChoice(state.profile,state.dish);state.profile=choice.profile;persist();state.orderIndex=0;state.delay=false;state.view="order";render();return;}
@@ -121,6 +129,7 @@ function handleAction(action, target) {
 }
 
 document.addEventListener("click",event=>{const target=event.target.closest("[data-action]");if(!target)return;handleAction(target.dataset.action,target);});
+document.addEventListener("keydown",event=>{if(event.key==="Enter"&&event.target.id==="dialogue-input"){event.preventDefault();handleAction("dialogue-send",event.target);}});
 document.addEventListener("input",event=>{if(event.target.id==="feedback-note")state.note=event.target.value;});
 document.querySelector("#today-label").textContent=new Intl.DateTimeFormat("zh-TW",{weekday:"long",month:"long",day:"numeric"}).format(new Date());
 render();

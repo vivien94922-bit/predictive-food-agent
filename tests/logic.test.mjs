@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import logic from "../logic.js";
-const { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule } = logic;
+const { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, createDialogueState, applyDialogueTurn } = logic;
 
 const profile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], noSpicy: true, mealType: "不限", soft: { 清淡: 0.8, 熱食: 0.7, 微甜: 0.5 } };
 const sampleDishes = [
@@ -131,4 +131,39 @@ test("meal-time prediction combines historical median and today's prior meal int
   assert.equal(dinner.prediction, "18:48");
   assert.equal(dinner.intervalMedian, 360);
   assert.equal(dinner.start, "18:48");
+});
+
+test("conversation captures structured answers and preserves its step on off-topic replies", () => {
+  let conversation = createDialogueState();
+  let result = applyDialogueTurn(conversation, "飯類");
+  conversation = result.state;
+  assert.equal(conversation.step, "preferences");
+  assert.equal(conversation.slots.mealType, "飯類");
+  result = applyDialogueTurn(conversation, "今天天氣不錯");
+  conversation = result.state;
+  assert.equal(result.reason, "off-topic");
+  assert.equal(conversation.step, "preferences");
+  assert.equal(conversation.slots.mealType, "飯類");
+  assert.equal(conversation.offTopicCount, 1);
+  result = applyDialogueTurn(conversation, "不想吃麵");
+  assert.equal(result.reason, "off-topic");
+  assert.equal(result.state.step, "preferences");
+  result = applyDialogueTurn(result.state, "清淡、少糖");
+  conversation = result.state;
+  assert.equal(conversation.step, "budget");
+  assert.deepEqual(conversation.slots.preferences, ["清淡", "少糖"]);
+});
+
+test("conversation can skip, resume after reload, finish, and restart without losing the main flow", () => {
+  let conversation = createDialogueState();
+  conversation = applyDialogueTurn(conversation, "隨便").state;
+  const resumed = JSON.parse(JSON.stringify(conversation));
+  assert.equal(resumed.step, "preferences");
+  conversation = applyDialogueTurn(resumed, "都可以").state;
+  conversation = applyDialogueTurn(conversation, "沿用平常預算").state;
+  assert.equal(conversation.step, "ready");
+  assert.equal(applyDialogueTurn(conversation, "開始推薦").accepted, true);
+  const restarted = applyDialogueTurn(conversation, "重來").state;
+  assert.equal(restarted.step, "mealType");
+  assert.equal(restarted.slots.mealType, null);
 });
