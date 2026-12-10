@@ -88,18 +88,75 @@ const defaultMealSchedule = {
   lateNight: { label: "宵夜", start: "21:30", end: "01:00" }
 };
 
-function resolveMealSchedule(profile = {}) {
+function resolveMealSchedule(profile = {}, options = {}) {
   if (profile.mealScheduleCustomized && profile.mealSchedule) return profile.mealSchedule;
   const schedule = structuredClone(defaultMealSchedule);
-  const history = profile.mealHistory || [];
-  for (const key of Object.keys(schedule)) {
-    const minutes = history.filter((item) => item.meal === key && /^\d{2}:\d{2}$/.test(item.time || ""))
-      .map((item) => { const [hours, mins] = item.time.split(":").map(Number); return hours * 60 + mins; })
-      .sort((a, b) => a - b);
-    if (!minutes.length) continue;
-    const center = minutes[Math.floor(minutes.length / 2)];
-    const format = (value) => { const normalized = (value + 1440) % 1440; return `${String(Math.floor(normalized / 60)).padStart(2, "0")}:${String(normalized % 60).padStart(2, "0")}`; };
-    schedule[key] = { ...schedule[key], start: format(center - 30), end: format(center + 30), inferred: true };
+  const now = options.now instanceof Date ? options.now : new Date(options.now || Date.now());
+  const dayType = options.dayType || (now.getDay() === 0 || now.getDay() === 6 ? "weekend" : "weekday");
+  const todayKey = options.dateKey || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const cutoff = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+  const recent = (profile.mealHistory || []).filter((item) => {
+    if (!/^\d{2}:\d{2}$/.test(item.time || "")) return false;
+    if (!item.createdAt) return true;
+    const timestamp = new Date(item.createdAt).getTime();
+    return Number.isFinite(timestamp) && timestamp >= cutoff && timestamp <= now.getTime();
+  });
+  const parseTime = (value) => { const [hours, mins] = value.split(":").map(Number); return hours * 60 + mins; };
+  const formatTime = (value) => { const normalized = ((Math.round(value) % 1440) + 1440) % 1440; return `${String(Math.floor(normalized / 60)).padStart(2, "0")}:${String(normalized % 60).padStart(2, "0")}`; };
+  const quantile = (values, p) => { const point = (values.length - 1) * p; const low = Math.floor(point); const high = Math.ceil(point); return values[low] + (values[high] - values[low]) * (point - low); };
+  const mealOrder = Object.keys(defaultMealSchedule);
+  const dayGroup = (item) => item.dayType || (item.createdAt ? ((new Date(item.createdAt).getDay() === 0 || new Date(item.createdAt).getDay() === 6) ? "weekend" : "weekday") : null);
+  const byDate = new Map();
+  for (const item of recent) {
+    const dateKey = item.dayKey || item.createdAt?.slice(0, 10);
+    if (!dateKey) continue;
+    if (!byDate.has(dateKey)) byDate.set(dateKey, []);
+    byDate.get(dateKey).push(item);
+  }
+  for (const key of mealOrder) {
+    const defaultValue = schedule[key];
+    const baseStart = parseTime(defaultValue.start);
+    let baseEnd = parseTime(defaultValue.end);
+    if (baseEnd <= baseStart) baseEnd += 1440;
+    const anchor = (baseStart + baseEnd) / 2;
+    const unwrap = (value) => { while (value - anchor > 720) value -= 1440; while (value - anchor < -720) value += 1440; return value; };
+    const allMealRecords = recent.filter((item) => item.meal === key);
+    const conditional = allMealRecords.filter((item) => dayGroup(item) === dayType);
+    const selected = conditional;
+    if (!selected.length) continue;
+    const values = selected.map((item) => unwrap(parseTime(item.time))).sort((a, b) => a - b);
+    const historicalMedian = quantile(values, 0.5);
+    const todayRecords = recent.filter((item) => (item.dayKey || item.createdAt?.slice(0, 10)) === todayKey && mealOrder.indexOf(item.meal) < mealOrder.indexOf(key))
+      .sort((a, b) => parseTime(a.time) - parseTime(b.time));
+    const previousMeal = todayRecords.at(-1);
+    let prediction = historicalMedian;
+    let intervalMedian = null;
+    if (previousMeal) {
+      const intervals = [];
+      for (const entries of byDate.values()) {
+        const ordered = entries.filter((item) => dayGroup(item) === dayType).sort((a, b) => mealOrder.indexOf(a.meal) - mealOrder.indexOf(b.meal));
+        for (let index = 1; index < ordered.length; index++) {
+          const previous = ordered[index - 1]; const current = ordered[index];
+          if (previous.meal !== previousMeal.meal || current.meal !== key) continue;
+          let gap = parseTime(current.time) - parseTime(previous.time);
+          if (gap <= 0) gap += 1440;
+          if (gap >= 90 && gap <= 18 * 60) intervals.push(gap);
+        }
+      }
+      if (intervals.length) {
+        intervals.sort((a, b) => a - b);
+        intervalMedian = quantile(intervals, 0.5);
+        let intervalPrediction = parseTime(previousMeal.time) + intervalMedian;
+        while (intervalPrediction - historicalMedian > 720) intervalPrediction -= 1440;
+        while (intervalPrediction - historicalMedian < -720) intervalPrediction += 1440;
+        prediction = historicalMedian * 0.4 + intervalPrediction * 0.6;
+      }
+    }
+    const enoughForIqr = values.length >= 4;
+    const shift = prediction - historicalMedian;
+    const start = enoughForIqr ? quantile(values, 0.25) + shift : prediction - 30;
+    const end = enoughForIqr ? quantile(values, 0.75) + shift : prediction + 30;
+    schedule[key] = { ...defaultValue, start: formatTime(start), end: formatTime(end), prediction: formatTime(prediction), inferred: true, sampleCount: selected.length, dayType, intervalMedian, rangeMethod: enoughForIqr ? "iqr" : "warmup" };
   }
   return schedule;
 }

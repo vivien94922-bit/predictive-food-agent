@@ -92,11 +92,43 @@ test("first-use meal schedule uses the suggested Taiwan meal windows", () => {
   });
 });
 
-test("custom meal windows take priority and meal history adjusts only recorded meals", () => {
-  const inferred = resolveMealSchedule({ mealHistory: [{ meal: "lunch", time: "12:10" }, { meal: "lunch", time: "12:40" }] });
-  assert.deepEqual({ start: inferred.lunch.start, end: inferred.lunch.end }, { start: "12:10", end: "13:10" });
+test("custom meal windows take priority and sparse meal history uses a warmup range", () => {
+  const inferred = resolveMealSchedule({ mealHistory: [{ meal: "lunch", time: "12:10", dayType: "weekday" }, { meal: "lunch", time: "12:40", dayType: "weekday" }, { meal: "lunch", time: "15:00", dayType: "weekend" }] }, { dayType: "weekday" });
+  assert.deepEqual({ start: inferred.lunch.start, end: inferred.lunch.end }, { start: "11:55", end: "12:55" });
   assert.equal(inferred.lunch.inferred, true);
+  assert.equal(inferred.lunch.rangeMethod, "warmup");
+  assert.equal(inferred.lunch.sampleCount, 2);
+  assert.equal(inferred.lunch.dayType, "weekday");
   assert.deepEqual({ start: inferred.dinner.start, end: inferred.dinner.end }, { start: "18:00", end: "20:00" });
   const custom = resolveMealSchedule({ mealScheduleCustomized: true, mealSchedule: { lunch: { label: "午餐", start: "11:00", end: "12:00" } } });
   assert.equal(custom.lunch.start, "11:00");
+});
+
+test("meal-time medians and IQR are conditional on weekday or weekend and ignore old records", () => {
+  const now = new Date("2026-12-10T20:00:00Z");
+  const records = [
+    ...["12:00", "12:10", "12:20", "12:30"].map((time, i) => ({ meal: "lunch", time, dayType: "weekday", dayKey: `2026-12-0${i + 1}`, createdAt: `2026-12-0${i + 1}T12:30:00Z` })),
+    ...["14:00", "14:10", "14:20", "14:30"].map((time, i) => ({ meal: "lunch", time, dayType: "weekend", dayKey: `2026-11-${15 + i}`, createdAt: `2026-11-${15 + i}T14:30:00Z` })),
+    { meal: "lunch", time: "10:00", dayType: "weekday", dayKey: "2026-10-01", createdAt: "2026-10-01T10:30:00Z" }
+  ];
+  const weekday = resolveMealSchedule({ mealHistory: records }, { now, dayType: "weekday" }).lunch;
+  const weekend = resolveMealSchedule({ mealHistory: records }, { now, dayType: "weekend" }).lunch;
+  assert.equal(weekday.prediction, "12:15");
+  assert.deepEqual({ start: weekday.start, end: weekday.end, count: weekday.sampleCount, group: weekday.dayType }, { start: "12:08", end: "12:23", count: 4, group: "weekday" });
+  assert.equal(weekend.prediction, "14:15");
+  assert.equal(weekend.dayType, "weekend");
+});
+
+test("meal-time prediction combines historical median and today's prior meal interval at 40/60", () => {
+  const mealHistory = [];
+  for (let day = 1; day <= 4; day++) {
+    const date = `2026-12-0${day}`;
+    mealHistory.push({ meal: "lunch", time: "12:30", dayType: "weekday", dayKey: date, createdAt: `${date}T12:30:00Z` });
+    mealHistory.push({ meal: "dinner", time: "18:30", dayType: "weekday", dayKey: date, createdAt: `${date}T18:30:00Z` });
+  }
+  mealHistory.push({ meal: "lunch", time: "13:00", dayType: "weekday", dayKey: "2026-12-10", createdAt: "2026-12-10T13:00:00Z" });
+  const dinner = resolveMealSchedule({ mealHistory }, { now: new Date("2026-12-10T20:00:00Z"), dayType: "weekday", dateKey: "2026-12-10" }).dinner;
+  assert.equal(dinner.prediction, "18:48");
+  assert.equal(dinner.intervalMedian, 360);
+  assert.equal(dinner.start, "18:48");
 });
