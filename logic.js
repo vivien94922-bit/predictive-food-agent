@@ -51,6 +51,17 @@ function rankDishes(dishes, profile, options = {}) {
   return [...ranked.slice(start), ...ranked.slice(0, start)].slice(0, 3);
 }
 
+function rankDishesForRequest(dishes, profile, options = {}) {
+  const requestProfile = options.requireSpicy ? { ...profile, noSpicy: false } : profile;
+  const strict = rankDishes(dishes, requestProfile, options);
+  const requiredTerms = options.requiredTerms || [];
+  if (strict.length >= 3 || !requiredTerms.length) return { dishes: strict, broadened: false };
+  const broader = rankDishes(dishes, requestProfile, { ...options, requiredTerms: [] });
+  const seen = new Set(strict.map(dish => dish.id));
+  const combined = [...strict, ...broader.filter(dish => !seen.has(dish.id))].slice(0, 3);
+  return { dishes: combined, broadened: combined.length > strict.length };
+}
+
 function applyFeedback(profile, reason, dishId = null, rating = 0, note = "") {
   const next = { ...profile, soft: { ...(profile.soft || {}) }, dishFeedback: [...(profile.dishFeedback || [])] };
   const messages = {
@@ -108,13 +119,14 @@ function parseRejectedPreferences(input, dishes = []) {
   const mealType = /麵/.test(text) ? "麵食" : /飯|便當|丼/.test(text) ? "飯類" : /沙拉|三明治|輕食/.test(text) ? "輕食" : null;
   const preferences = [...new Set(["清淡", "少油", "熱食", "日式", "濃郁", "快速送達", "微甜", "湯品", "超值"].filter(tag => text.includes(tag)))];
   if (/太油|油膩|清爽/.test(text)) preferences.push("清淡", "少油");
-  if (/辣|麻辣|香辣|椒麻/.test(text)) preferences.push("辣味");
+  const requireSpicy = /辣/.test(text) && !/(不吃辣|不想吃辣|不要吃辣|不要辣|不能吃辣)/.test(text);
+  if (requireSpicy) preferences.push("辣味");
   const preferenceSet = new Set(preferences);
   const categoryWords = ["麵食", "飯類", "輕食", "便當", "丼", "沙拉", "三明治", "牛肉", "雞肉", "羊肉", "鮭魚", "魚類", "雞胸", "湯", "咖哩"];
   const terms = [...new Set(dishes.flatMap(dish => [dish.name, ...(dish.ingredients || []), ...(dish.tags || [])]))]
     .filter(term => term.length >= 2 && text.includes(term) && !preferenceSet.has(term) && !["清淡", "少油", "熱食", "日式", "濃郁", "快速送達", "微甜", "湯品", "超值"].includes(term));
   for (const word of categoryWords) if (text.includes(word) && !terms.includes(word)) terms.push(word);
-  return { mealType, preferences: [...new Set(preferences)], requiredTerms: terms, requireSpicy: /辣|麻辣|香辣|椒麻/.test(text) };
+  return { mealType, preferences: [...new Set(preferences)], requiredTerms: terms, requireSpicy };
 }
 
 function buildRecommendationExplanation(profile = {}, options = {}) {
@@ -198,5 +210,5 @@ function resolveMealSchedule(profile = {}, options = {}) {
   }
   return schedule;
 }
-return { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, parseRejectedPreferences, buildRecommendationExplanation };
+return { rankDishes, rankDishesForRequest, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, parseRejectedPreferences, buildRecommendationExplanation };
 });

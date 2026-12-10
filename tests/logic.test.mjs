@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import logic from "../logic.js";
-const { rankDishes, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = logic;
+const { rankDishes, rankDishesForRequest, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = logic;
 
 const profile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], noSpicy: true, mealType: "不限", soft: { 清淡: 0.8, 熱食: 0.7, 微甜: 0.5 } };
 const sampleDishes = [
@@ -163,6 +163,8 @@ test("new food preferences are parsed only as a rejection recovery input", () =>
   const oilyMeal = parseRejectedPreferences("前一餐吃太油，想吃清爽一點");
   assert.deepEqual(oilyMeal.preferences, ["清淡", "少油"]);
   assert.equal(oilyMeal.mealType, null);
+  assert.equal(parseRejectedPreferences("我三個都不要想吃辣的").requireSpicy, true);
+  assert.equal(parseRejectedPreferences("不想吃辣").requireSpicy, false);
 });
 
 test("rejection request for spicy food filters out non-spicy dishes", () => {
@@ -185,6 +187,22 @@ test("shop review rating contributes to recommendation order", () => {
     { id: 62, name: "雞肉飯乙店", price: 150, eta: 20, distanceKm: 0.5, reviewRating: 4.9, allergens: [], spicy: false, openNow: true, tags: [], ingredients: [] }
   ];
   assert.equal(rankDishes(sameMeal, { ...profile, noSpicy: false })[0].id, 62);
+});
+
+test("explicit spicy request overrides saved no-spicy preference for this meal and fills three safely", () => {
+  const spicyDishes = [
+    { id: 71, name: "辣雞肉麵", price: 160, eta: 20, distanceKm: 0.5, reviewRating: 4.7, allergens: [], spicy: true, openNow: true, tags: ["辣味"], ingredients: ["雞肉"] },
+    { id: 72, name: "椒麻雞腿飯", price: 175, eta: 21, distanceKm: 0.6, reviewRating: 4.6, allergens: [], spicy: true, openNow: true, tags: ["辣味"], ingredients: ["雞肉"] },
+    { id: 73, name: "辣牛肉飯", price: 170, eta: 24, distanceKm: 0.8, reviewRating: 4.5, allergens: [], spicy: true, openNow: true, tags: ["辣味"], ingredients: ["牛肉"] },
+    { id: 74, name: "辣羊肉鍋", price: 180, eta: 25, distanceKm: 0.8, reviewRating: 4.9, allergens: [], spicy: true, openNow: true, tags: ["辣味"], ingredients: ["羊肉"] }
+  ];
+  const options = { requireSpicy: true, requiredTerms: ["雞肉"], selectedPreferences: ["辣味"] };
+  const result = rankDishesForRequest(spicyDishes, profile, options);
+  assert.equal(result.broadened, true);
+  assert.equal(result.dishes.length, 3);
+  assert.ok(result.dishes.every(dish => dish.spicy));
+  assert.ok(!result.dishes.some(dish => dish.ingredients.includes("羊肉")));
+  assert.ok(result.dishes.some(dish => dish.ingredients.includes("雞肉")));
 });
 
 test("rejection filters to the requested food while retaining safety constraints", () => {
