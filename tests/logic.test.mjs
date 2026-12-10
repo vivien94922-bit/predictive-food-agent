@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import logic from "../logic.js";
-const { rankDishes, rankDishesForRequest, diagnoseEmptyRecommendations, normalizeDishCatalog, resolveDishCatalog, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = logic;
+const { rankDishes, rankDishesForRequest, diagnoseEmptyRecommendations, normalizeDishCatalog, resolveDishCatalog, applyFeedback, recordChoice, createSimulatedOrder, transitionSimulatedOrder, simulatedOrderStates, evaluateLocationReminder, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = logic;
 
 const profile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], noSpicy: true, mealType: "不限", soft: { 清淡: 0.8, 熱食: 0.7, 微甜: 0.5 } };
 const sampleDishes = [
@@ -82,6 +82,23 @@ test("only repeated deliberate dish selections gradually strengthen taste prefer
   assert.equal(current.soft.清淡, profile.soft.清淡);
   current = recordChoice(current, dish).profile;
   assert.equal(current.soft.清淡, profile.soft.清淡 + 0.1);
+});
+
+test("simulated order follows the four legal statuses and stops at delivered", () => {
+  assert.deepEqual(simulatedOrderStates, ["已送出", "商家接單", "外送員取餐", "送達"]);
+  let order = createSimulatedOrder(42);
+  assert.equal(order.status, "已送出");
+  for (const expected of simulatedOrderStates.slice(1)) {
+    const transition = transitionSimulatedOrder(order);
+    assert.equal(transition.accepted, true);
+    order = transition.order;
+    assert.equal(order.status, expected);
+  }
+  const completed = transitionSimulatedOrder(order);
+  assert.equal(completed.accepted, false);
+  assert.equal(completed.reason, "already-delivered");
+  assert.deepEqual(order.history, simulatedOrderStates);
+  assert.equal(transitionSimulatedOrder({ status: "外送中" }).reason, "invalid-order");
 });
 
 test("spicy food is allowed unless the user explicitly sets noSpicy", () => {
@@ -279,4 +296,23 @@ test("simple meal rating is stored and a negative response lowers that dish", ()
   const poor = applyFeedback(profile, "", 1, 1).profile;
   assert.equal(poor.dishFeedback.at(-1).reason, "整體不合口味");
   assert.ok(rankDishes(sampleDishes, poor).find(dish => dish.id === 1).score < rankDishes(sampleDishes, profile).find(dish => dish.id === 1).score);
+});
+
+test("positive meal feedback updates taste weights and changes the next recommendation ranking", () => {
+  const alternatives = [
+    { id: "light", name: "清淡雞肉飯", price: 150, eta: 20, distanceKm: 0.5, reviewRating: 4.5, allergens: [], spicy: false, openNow: true, tags: ["清淡"], ingredients: ["雞肉"] },
+    { id: "japanese", name: "日式雞肉飯", price: 150, eta: 20, distanceKm: 0.5, reviewRating: 4.5, allergens: [], spicy: false, openNow: true, tags: ["日式"], ingredients: ["雞肉"] }
+  ];
+  const beforeProfile = { budget: 200, allergies: [], avoid: [], noSpicy: false, mealType: "不限", soft: { 清淡: 0.4, 日式: 0.6 } };
+  const before = rankDishes(alternatives, beforeProfile);
+  assert.equal(before[0].id, "japanese");
+  const learned = applyFeedback(beforeProfile, "", "light", 5, "", ["清淡"]).profile;
+  const after = rankDishes(alternatives, learned);
+  assert.equal(learned.soft.清淡, 0.65);
+  assert.deepEqual(learned.feedbackHistory.at(-1).updatedTags, ["清淡"]);
+  assert.equal(after[0].id, "light");
+  assert.notDeepEqual(after.map(dish => dish.id), before.map(dish => dish.id));
+  const negative = applyFeedback(beforeProfile, "", "light", 1, "", ["清淡"]).profile;
+  assert.ok(Math.abs(negative.soft.清淡 - 0.15) < 1e-9);
+  assert.ok(rankDishes(alternatives, negative).find(dish => dish.id === "light").score < before.find(dish => dish.id === "light").score);
 });

@@ -1,4 +1,4 @@
-const { rankDishesForRequest, diagnoseEmptyRecommendations, resolveDishCatalog, applyFeedback, recordChoice, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = window.MealLogic;
+const { rankDishesForRequest, diagnoseEmptyRecommendations, resolveDishCatalog, applyFeedback, recordChoice, createSimulatedOrder, transitionSimulatedOrder, simulatedOrderStates, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = window.MealLogic;
 
 const dishes = [
   { id: 1, name: "舒肥雞胸溫沙拉", shop: "日常食光・健康餐盒", price: 175, eta: 22, distance: "0.8 km", openNow: true, emoji: "🥗", art: "sage", tags: ["清淡", "少油", "高蛋白", "熱食"], ingredients: ["雞肉", "生菜", "香菜"], allergens: [], spicy: false, sweetness: 0 },
@@ -30,7 +30,7 @@ const shopReviews = {
 const defaultProfile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], mealHistory: [], mealScheduleCustomized: false, soft: { "清淡": 0.86, "少油": 0.62, "熱食": 0.72, "日式": 0.5, "微甜": 0.08, "濃郁": 0.18 }, noSpicy: false, mealType: "不限" };
 const saved = JSON.parse(localStorage.getItem("shike-demo-profile") || "null");
 const mockDishData = dishes.map(dish=>({...shopReviews[dish.shop],...dish}));
-const state = { view: "home", profile: saved || structuredClone(defaultProfile), dishes: mockDishData, catalogSource: "demo", catalogReason: "no-api", emptyReason: null, sessionBudget: (saved || defaultProfile).budget, sessionPreferences: [], sessionMealType: null, sessionDistance: null, sessionHardRestrictions: [], sessionRequiredTerms: [], sessionRequireSpicy: false, recommendationBroadened: false, rejectionMode: false, userRequest: "", dish: null, orderIndex: 0, delay: false, rating: 0, updatedPreference: "", rotation: 0 };
+const state = { view: "home", profile: saved || structuredClone(defaultProfile), dishes: mockDishData, catalogSource: "demo", catalogReason: "no-api", emptyReason: null, sessionBudget: (saved || defaultProfile).budget, sessionPreferences: [], sessionMealType: null, sessionDistance: null, sessionHardRestrictions: [], sessionRequiredTerms: [], sessionRequireSpicy: false, recommendationBroadened: false, rejectionMode: false, userRequest: "", dish: null, simulatedOrder: null, orderIndex: 0, delay: false, rating: 0, updatedPreference: "", rotation: 0 };
 const dialogueKey = "shike-demo-active-dialogue";
 localStorage.removeItem(dialogueKey);
 state.profile.locationReminder ||= { enabled: false, permission: "not-requested", event: "arrive-work", lastTriggeredAt: 0 };
@@ -38,7 +38,7 @@ state.profile.calendarConnection ||= { connected: false, permission: "not-reques
 const alarmKey = `shike-demo-alarm-${new Date().toISOString().slice(0,10)}-${getActiveMeal().key}`;
 const promptShownKey = `${alarmKey}-prompt-shown`;
 state.alarmStatus = localStorage.getItem(alarmKey) || "pending";
-const orderStages = ["已送出", "商家接單", "準備中", "外送中", "已送達"];
+const orderStages = simulatedOrderStates;
 const root = document.querySelector("#view-root");
 const modalRoot = document.querySelector("#modal-root");
 let toastTimer;
@@ -151,15 +151,15 @@ function handleAction(action, target) {
   if(action==="relax-session"){state.sessionMealType="不限";state.sessionDistance=null;state.sessionBudget=Math.min(300,state.sessionBudget+50);state.view="recommendations";render();return;}
   if(action==="refresh"){state.rotation=(state.rotation+1)%3;render();return;}
   if(action==="choose-top"){const first=getRecommendations()[0];if(!first){showToast("目前沒有符合條件又營業中的店家，我陪你放寬距離或預算再找一次。");return;}handleAction("choose",{dataset:{id:String(first.id)}});return;}
-  if(action==="choose"){state.dish=state.dishes.find(d=>String(d.id)===target.dataset.id);const choice=recordChoice(state.profile,state.dish);state.profile=choice.profile;persist();state.orderIndex=0;state.delay=false;state.view="order";render();return;}
-  if(action==="advance"){if(state.orderIndex<orderStages.length-1)state.orderIndex++;if(state.orderIndex===orderStages.length-1){state.view="feedback";state.rating=0;state.updatedPreference="";}render();return;}
+  if(action==="choose"){state.dish=state.dishes.find(d=>String(d.id)===target.dataset.id);const choice=recordChoice(state.profile,state.dish);state.profile=choice.profile;persist();state.simulatedOrder=createSimulatedOrder(state.dish.id);state.orderIndex=0;state.delay=false;state.view="order";render();return;}
+  if(action==="advance"){const transition=transitionSimulatedOrder(state.simulatedOrder);if(!transition.accepted){showToast("這筆模擬訂單已完成，狀態不會再往後推進。");return;}state.simulatedOrder=transition.order;state.orderIndex=orderStages.indexOf(state.simulatedOrder.status);if(state.orderIndex===orderStages.length-1){state.rating=0;state.updatedPreference="";}render();return;}
   if(action==="delay"){state.delay=true;render();return;}
   if(action==="continue"){state.delay=false;showToast("已記下延長的等候時間。");render();return;}
   if(action==="change"){state.view="recommendations";state.delay=false;render();return;}
   if(action==="feedback"){state.view="feedback";render();return;}
   if(action==="feedback-answer"){
     state.rating=Number(target.dataset.rating);
-    const learned=applyFeedback(state.profile,"",state.dish?.id,state.rating);
+    const learned=applyFeedback(state.profile,"",state.dish?.id,state.rating,"",state.dish?.tags||[]);
     state.profile=learned.profile;
     state.updatedPreference=learned.message;
     persist();render();return;

@@ -8,6 +8,7 @@ const mealTypeTerms = {
   麵食: ["麵"],
   輕食: ["沙拉", "三明治"]
 };
+const simulatedOrderStates = Object.freeze(["已送出", "商家接單", "外送員取餐", "送達"]);
 const toStringList = value => Array.isArray(value) ? value.map(item => String(item).trim()).filter(Boolean) : typeof value === "string" ? value.split(/[,，、]/).map(item => item.trim()).filter(Boolean) : [];
 const hasListField = value => Array.isArray(value) || typeof value === "string";
 const hasBooleanField = value => typeof value === "boolean" || value === "true" || value === "false";
@@ -176,8 +177,9 @@ async function resolveDishCatalog(provider, mockDishes) {
   return { dishes: normalizeDishCatalog(mockDishes), source: "demo", reason };
 }
 
-function applyFeedback(profile, reason, dishId = null, rating = 0, note = "") {
+function applyFeedback(profile, reason, dishId = null, rating = 0, note = "", dishTags = []) {
   const next = { ...profile, soft: { ...(profile.soft || {}) }, dishFeedback: [...(profile.dishFeedback || [])] };
+  const normalizedTags = [...new Set((Array.isArray(dishTags) ? dishTags : []).map(tag => String(tag).trim()).filter(Boolean))];
   const messages = {
     太甜: "甜度偏好已降低，會少推薦偏甜的餐點。",
     太油: "記下你上一餐覺得太油，這次會優先推薦清淡少油的選項。",
@@ -192,10 +194,26 @@ function applyFeedback(profile, reason, dishId = null, rating = 0, note = "") {
   if (reason === "不夠清淡") next.soft["清淡"] = Math.min(1, (next.soft["清淡"] ?? 0.5) + 0.2);
   if (reason === "太貴") next.priceSensitivity = Math.min(1, (next.priceSensitivity || 0) + 0.25);
   if (reason === "太慢") next.soft["快速送達"] = Math.min(1, (next.soft["快速送達"] || 0) + 0.25);
+  if (rating >= 4) for (const tag of normalizedTags) next.soft[tag] = Math.min(1, (next.soft[tag] ?? 0.5) + 0.25);
+  if (rating > 0 && rating <= 2) for (const tag of normalizedTags) next.soft[tag] = Math.max(0, (next.soft[tag] ?? 0.5) - 0.25);
   if (["不喜歡口感", "份量不合"].includes(reason) && dishId !== null) next.dishFeedback.push({ dishId, reason });
   if (rating > 0 && rating <= 2 && dishId !== null) next.dishFeedback.push({ dishId, reason: "整體不合口味" });
-  next.feedbackHistory = [...(next.feedbackHistory || []), { reason, dishId, rating, note, createdAt: new Date().toISOString() }];
-  return { profile: next, message: messages[reason] || (rating >= 4 ? "記下了，之後會多留意這道餐點的風味特徵。" : rating > 0 ? "記下了這次的感受，下次推薦會再調整。" : "已記下這次回饋，之後會參考你的評價調整推薦。") };
+  next.feedbackHistory = [...(next.feedbackHistory || []), { reason, dishId, rating, note, updatedTags: normalizedTags, createdAt: new Date().toISOString() }];
+  const ratingMessage = rating >= 4 && normalizedTags.length ? `記下你喜歡這份餐的${normalizedTags.join("、")}，下一輪會提高相似餐點的排序。` : rating > 0 && rating <= 2 && normalizedTags.length ? `記下你不喜歡這份餐的${normalizedTags.join("、")}，下一輪會降低相似餐點的排序。` : rating >= 4 ? "記下了，之後會多留意這道餐點的風味特徵。" : rating > 0 ? "記下了這次的感受，下次推薦會再調整。" : "已記下這次回饋，之後會參考你的評價調整推薦。";
+  return { profile: next, message: messages[reason] || ratingMessage };
+}
+
+function createSimulatedOrder(dishId) {
+  const first = simulatedOrderStates[0];
+  return { id: `demo-${dishId ?? "meal"}`, dishId: dishId ?? null, status: first, history: [first] };
+}
+
+function transitionSimulatedOrder(order) {
+  if (!order || !simulatedOrderStates.includes(order.status)) return { accepted: false, reason: "invalid-order", order: order ?? null };
+  const index = simulatedOrderStates.indexOf(order.status);
+  if (index === simulatedOrderStates.length - 1) return { accepted: false, reason: "already-delivered", order };
+  const status = simulatedOrderStates[index + 1];
+  return { accepted: true, reason: "advanced", order: { ...order, status, history: [...(Array.isArray(order.history) ? order.history : [order.status]), status] } };
 }
 function recordChoice(profile, dish) {
   const next = { ...profile, soft: { ...(profile.soft || {}) }, choiceCounts: { ...(profile.choiceCounts || {}) } };
@@ -324,5 +342,5 @@ function resolveMealSchedule(profile = {}, options = {}) {
   }
   return schedule;
 }
-return { rankDishes, rankDishesForRequest, diagnoseEmptyRecommendations, normalizeDishCatalog, resolveDishCatalog, applyFeedback, recordChoice, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, parseRejectedPreferences, buildRecommendationExplanation };
+return { rankDishes, rankDishesForRequest, diagnoseEmptyRecommendations, normalizeDishCatalog, resolveDishCatalog, applyFeedback, recordChoice, createSimulatedOrder, transitionSimulatedOrder, simulatedOrderStates, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, parseRejectedPreferences, buildRecommendationExplanation };
 });
