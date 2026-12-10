@@ -158,11 +158,33 @@ test("meal-time prediction combines historical median and today's prior meal int
 
 test("new food preferences are parsed only as a rejection recovery input", () => {
   assert.deepEqual(parseRejectedPreferences("清淡一點的雞肉麵"), {
-    mealType: "麵食", preferences: ["清淡"], requiredTerms: ["雞肉"]
+    mealType: "麵食", preferences: ["清淡"], requiredTerms: ["雞肉"], requireSpicy: false
   });
   const oilyMeal = parseRejectedPreferences("前一餐吃太油，想吃清爽一點");
   assert.deepEqual(oilyMeal.preferences, ["清淡", "少油"]);
   assert.equal(oilyMeal.mealType, null);
+});
+
+test("rejection request for spicy food filters out non-spicy dishes", () => {
+  const spicyDishes = [
+    { id: 51, name: "辣雞肉麵", price: 160, eta: 20, distanceKm: 0.5, reviewRating: 4.7, allergens: [], spicy: true, openNow: true, tags: ["辣味"], ingredients: ["雞肉"] },
+    { id: 52, name: "辣牛肉飯", price: 170, eta: 24, distanceKm: 0.8, reviewRating: 4.5, allergens: [], spicy: true, openNow: true, tags: ["辣味"], ingredients: ["牛肉"] },
+    { id: 54, name: "椒麻雞腿飯", price: 175, eta: 21, distanceKm: 0.6, reviewRating: 4.6, allergens: [], spicy: true, openNow: true, tags: ["辣味"], ingredients: ["雞肉"] },
+    { id: 53, name: "清淡雞肉飯", price: 150, eta: 18, distanceKm: 0.4, reviewRating: 4.9, allergens: [], spicy: false, openNow: true, tags: ["清淡"], ingredients: ["雞肉"] }
+  ];
+  const parsed = parseRejectedPreferences("我三個都不要，想吃辣的", spicyDishes);
+  assert.equal(parsed.requireSpicy, true);
+  assert.ok(parsed.preferences.includes("辣味"));
+  assert.deepEqual(rankDishes(spicyDishes, { ...profile, noSpicy: false }, { requireSpicy: parsed.requireSpicy, selectedPreferences: parsed.preferences }).map(dish => dish.id).sort(), [51, 52, 54]);
+  assert.deepEqual(rankDishes(spicyDishes, profile, { requireSpicy: parsed.requireSpicy }), []);
+});
+
+test("shop review rating contributes to recommendation order", () => {
+  const sameMeal = [
+    { id: 61, name: "雞肉飯甲店", price: 150, eta: 20, distanceKm: 0.5, reviewRating: 3.5, allergens: [], spicy: false, openNow: true, tags: [], ingredients: [] },
+    { id: 62, name: "雞肉飯乙店", price: 150, eta: 20, distanceKm: 0.5, reviewRating: 4.9, allergens: [], spicy: false, openNow: true, tags: [], ingredients: [] }
+  ];
+  assert.equal(rankDishes(sameMeal, { ...profile, noSpicy: false })[0].id, 62);
 });
 
 test("rejection filters to the requested food while retaining safety constraints", () => {

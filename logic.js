@@ -18,7 +18,7 @@ function rankDishes(dishes, profile, options = {}) {
   });
   const allowedTypes = mealTypeTerms[profile.mealType];
   const requiredTerms = options.requiredTerms || [];
-  const weights = { taste: 0.45, price: 0.2, time: 0.15, distance: 0.2, ...(profile.rankingWeights || {}) };
+  const weights = { taste: 0.4, price: 0.18, time: 0.14, distance: 0.18, review: 0.1, ...(profile.rankingWeights || {}) };
   if ((preferences["快速送達"] || 0) > 0) { const extra = Math.min(0.1, preferences["快速送達"] * 0.1); weights.time += extra; weights.taste -= extra; }
   const weightTotal = Object.values(weights).reduce((sum, value) => sum + Math.max(0, value), 0) || 1;
   const ranked = dishes
@@ -26,6 +26,7 @@ function rankDishes(dishes, profile, options = {}) {
     .filter((dish) => !dish.allergens.some((allergen) => excluded.includes(allergen)))
     .filter((dish) => ![...(profile.avoid || []), ...(profile.allergies || [])].some((term) => [dish.name, ...(dish.ingredients || []), ...(dish.tags || [])].some(value => String(value).includes(term))))
     .filter((dish) => !(profile.noSpicy && dish.spicy))
+    .filter((dish) => !options.requireSpicy || dish.spicy === true)
     .filter((dish) => dish.openNow !== false)
     .filter((dish) => profile.maxDistanceKm == null || Number.parseFloat(dish.distanceKm ?? dish.distance) <= profile.maxDistanceKm)
     .filter((dish) => !allowedTypes || allowedTypes.some((term) => dish.name.includes(term)))
@@ -38,9 +39,10 @@ function rankDishes(dishes, profile, options = {}) {
       const time = Math.max(0, 1 - dish.eta / 60);
       const distanceKm = Number.parseFloat(dish.distanceKm ?? dish.distance) || 0;
       const distance = Math.max(0, 1 - distanceKm / 3);
+      const review = Math.max(0, Math.min(1, Number(dish.reviewRating ?? 4) / 5));
       const dishSignals = (profile.dishFeedback || []).filter((item) => item.dishId === dish.id);
       const penalty = dishSignals.reduce((sum, item) => sum + (item.reason === "不喜歡口感" || item.reason === "整體不合口味" ? 0.12 : item.reason === "份量不合" ? 0.08 : 0), 0);
-      const weightedScore = (taste * weights.taste + price * weights.price + time * weights.time + distance * weights.distance) / weightTotal;
+      const weightedScore = (taste * weights.taste + price * weights.price + time * weights.time + distance * weights.distance + review * weights.review) / weightTotal;
       return { ...dish, distanceKm, score: Math.round(Math.max(0, weightedScore - penalty) * 100), hits: hits.sort((a, b) => b.weight - a.weight).map((item) => item.tag) };
     })
     .sort((a, b) => b.score - a.score);
@@ -106,12 +108,13 @@ function parseRejectedPreferences(input, dishes = []) {
   const mealType = /麵/.test(text) ? "麵食" : /飯|便當|丼/.test(text) ? "飯類" : /沙拉|三明治|輕食/.test(text) ? "輕食" : null;
   const preferences = [...new Set(["清淡", "少油", "熱食", "日式", "濃郁", "快速送達", "微甜", "湯品", "超值"].filter(tag => text.includes(tag)))];
   if (/太油|油膩|清爽/.test(text)) preferences.push("清淡", "少油");
+  if (/辣|麻辣|香辣|椒麻/.test(text)) preferences.push("辣味");
   const preferenceSet = new Set(preferences);
   const categoryWords = ["麵食", "飯類", "輕食", "便當", "丼", "沙拉", "三明治", "牛肉", "雞肉", "羊肉", "鮭魚", "魚類", "雞胸", "湯", "咖哩"];
   const terms = [...new Set(dishes.flatMap(dish => [dish.name, ...(dish.ingredients || []), ...(dish.tags || [])]))]
     .filter(term => term.length >= 2 && text.includes(term) && !preferenceSet.has(term) && !["清淡", "少油", "熱食", "日式", "濃郁", "快速送達", "微甜", "湯品", "超值"].includes(term));
   for (const word of categoryWords) if (text.includes(word) && !terms.includes(word)) terms.push(word);
-  return { mealType, preferences: [...new Set(preferences)], requiredTerms: terms };
+  return { mealType, preferences: [...new Set(preferences)], requiredTerms: terms, requireSpicy: /辣|麻辣|香辣|椒麻/.test(text) };
 }
 
 function buildRecommendationExplanation(profile = {}, options = {}) {
