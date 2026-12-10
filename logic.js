@@ -17,10 +17,16 @@ function rankDishes(dishes, profile, options = {}) {
     preferences[key] = Math.max(preferences[key] || 0, 0.72);
   });
   const allowedTypes = mealTypeTerms[profile.mealType];
+  const weights = { taste: 0.45, price: 0.2, time: 0.15, distance: 0.2, ...(profile.rankingWeights || {}) };
+  if ((preferences["快速送達"] || 0) > 0) { const extra = Math.min(0.1, preferences["快速送達"] * 0.1); weights.time += extra; weights.taste -= extra; }
+  const weightTotal = Object.values(weights).reduce((sum, value) => sum + Math.max(0, value), 0) || 1;
   const ranked = dishes
     .filter((dish) => dish.price <= profile.budget)
     .filter((dish) => !dish.allergens.some((allergen) => excluded.includes(allergen)))
+    .filter((dish) => ![...(profile.avoid || []), ...(profile.allergies || [])].some((term) => [dish.name, ...(dish.ingredients || []), ...(dish.tags || [])].some(value => String(value).includes(term))))
     .filter((dish) => !(profile.noSpicy && dish.spicy))
+    .filter((dish) => dish.openNow !== false)
+    .filter((dish) => profile.maxDistanceKm == null || Number.parseFloat(dish.distanceKm ?? dish.distance) <= profile.maxDistanceKm)
     .filter((dish) => !allowedTypes || allowedTypes.some((term) => dish.name.includes(term)))
     .map((dish) => {
       const hits = dish.tags.filter((tag) => (preferences[tag] || 0) >= 0.35)
@@ -28,10 +34,12 @@ function rankDishes(dishes, profile, options = {}) {
       const taste = hits.reduce((sum, item) => sum + item.weight, 0) / Math.max(1, hits.length);
       const price = Math.max(0, 1 - (dish.price / profile.budget) * (0.5 + (profile.priceSensitivity || 0) * 0.35));
       const time = Math.max(0, 1 - dish.eta / 60);
-      const timeWeight = 0.2 + (profile.soft?.快速送達 || 0) * 0.25;
+      const distanceKm = Number.parseFloat(dish.distanceKm ?? dish.distance) || 0;
+      const distance = Math.max(0, 1 - distanceKm / 3);
       const dishSignals = (profile.dishFeedback || []).filter((item) => item.dishId === dish.id);
       const penalty = dishSignals.reduce((sum, item) => sum + (item.reason === "不喜歡口感" ? 0.12 : item.reason === "份量不合" ? 0.08 : 0), 0);
-      return { ...dish, score: Math.round(Math.max(0, taste * (0.8 - timeWeight) + price * 0.25 + time * timeWeight - penalty) * 100), hits: hits.sort((a, b) => b.weight - a.weight).map((item) => item.tag) };
+      const weightedScore = (taste * weights.taste + price * weights.price + time * weights.time + distance * weights.distance) / weightTotal;
+      return { ...dish, distanceKm, score: Math.round(Math.max(0, weightedScore - penalty) * 100), hits: hits.sort((a, b) => b.weight - a.weight).map((item) => item.tag) };
     })
     .sort((a, b) => b.score - a.score);
   if (!ranked.length) return [];
@@ -90,19 +98,24 @@ const defaultMealSchedule = {
 
 const dialoguePrompts = {
   mealType: "今天想吃哪一類？可以回飯類、麵食、輕食，或說都可以。",
+  distance: "你希望店家離你多遠？附近 1 公里內、可到 2 公里，或距離不限？我也會先確認店家有營業。",
+  hardConstraints: "我會先遵守你的過敏與忌口。還有其他一定要避開的食材嗎？",
+  extraRestrictions: "可以告訴我過敏或不能吃的食材；這些會當成硬限制排除。",
   preferences: "口味上有特別想法嗎？可回清淡、熱食、濃郁、少糖，也可以說都可以。",
   budget: "今天預算大約多少？可輸入 100 到 300 元，或說沿用平常預算。",
   ready: "需求整理好了。要我依照這些條件開始推薦嗎？"
 };
 
-function createDialogueState() {
-  return { step: "mealType", slots: { mealType: null, preferences: [], budget: null }, turns: [{ role: "assistant", text: dialoguePrompts.mealType }], offTopicCount: 0 };
+function createDialogueState(profile = {}) {
+  const restrictions = [...(profile.allergies || []).map((item) => `${item}過敏`), ...(profile.avoid || []).map((item) => `不吃${item}`), ...(profile.noSpicy ? ["不吃辣"] : [])];
+  const initialPrompt = `${dialoguePrompts.mealType}${restrictions.length ? `我也會記得你設定的${restrictions.join("、")}。` : ""}`;
+  return { step: "mealType", profileContext: { allergies: [...(profile.allergies || [])], avoid: [...(profile.avoid || [])] }, slots: { mealType: null, maxDistanceKm: null, extraRestrictions: [], preferences: [], budget: null }, turns: [{ role: "assistant", text: initialPrompt }], offTopicCount: 0 };
 }
 
 function applyDialogueTurn(current = createDialogueState(), input = "") {
   const text = String(input).trim();
-  if (/重來|重新開始|重新回答/.test(text)) return { state: createDialogueState(), accepted: true, ready: false, reason: "restart" };
-  const state = { ...current, slots: { ...current.slots, preferences: [...(current.slots?.preferences || [])] }, turns: [...(current.turns || [])] };
+  if (/重來|重新開始|重新回答/.test(text)) return { state: createDialogueState(current?.profileContext), accepted: true, ready: false, reason: "restart" };
+  const state = { ...current, slots: { ...current.slots, extraRestrictions: [...(current.slots?.extraRestrictions || [])], preferences: [...(current.slots?.preferences || [])] }, turns: [...(current.turns || [])] };
   if (!text) return { state, accepted: false, ready: state.step === "ready", reason: "empty" };
   state.turns.push({ role: "user", text });
   const lower = text.toLowerCase();
@@ -110,7 +123,22 @@ function applyDialogueTurn(current = createDialogueState(), input = "") {
   let accepted = false;
   if (state.step === "mealType") {
     const type = /不想|不要|不吃/.test(text) ? null : ["飯類", "麵食", "輕食"].find((item) => text.includes(item.replace("類", "")) || text.includes(item));
-    if (type || skip) { state.slots.mealType = type || "不限"; state.step = "preferences"; accepted = true; }
+    if (type || skip) { state.slots.mealType = type || "不限"; state.step = "distance"; accepted = true; }
+  } else if (state.step === "distance") {
+    if (/附近|一公里|1公里|不要太遠/.test(text)) { state.slots.maxDistanceKm = 1; state.step = "hardConstraints"; accepted = true; }
+    else if (/兩公里|二公里|2公里|可遠一點/.test(text)) { state.slots.maxDistanceKm = 2; state.step = "hardConstraints"; accepted = true; }
+    else if (skip || /距離不限|都行/.test(text)) { state.slots.maxDistanceKm = null; state.step = "hardConstraints"; accepted = true; }
+  } else if (state.step === "hardConstraints") {
+    if (/補充|還有|新增/.test(text)) { state.step = "extraRestrictions"; accepted = true; }
+    else if (/沒有|目前.*正確|都對|沒其他|不用/.test(text)) { state.step = "preferences"; accepted = true; }
+    else {
+      const restrictions = ["花生", "羊肉", "魚類", "乳製品", "芝麻", "大豆", "小麥", "辣", "香菜"].filter((item) => text.includes(item));
+      if (restrictions.length && /過敏|不吃|不能吃|忌口|避開/.test(text)) { state.slots.extraRestrictions.push(...restrictions); state.step = "preferences"; accepted = true; }
+    }
+  } else if (state.step === "extraRestrictions") {
+    const restrictions = ["花生", "羊肉", "魚類", "乳製品", "芝麻", "大豆", "小麥", "辣", "香菜"].filter((item) => text.includes(item));
+    if (restrictions.length && /過敏|不吃|不能吃|忌口|避開/.test(text)) { state.slots.extraRestrictions.push(...restrictions); state.step = "preferences"; accepted = true; }
+    else if (/沒有|完成|就這些|略過|不用/.test(text)) { state.step = "preferences"; accepted = true; }
   } else if (state.step === "preferences") {
     const matches = [["清淡", /清淡|清爽/], ["熱食", /熱食|熱的/], ["濃郁", /濃郁|重口味/], ["少糖", /少糖|不甜|低糖/], ["少油", /少油|清爽/]].filter(([, pattern]) => pattern.test(text)).map(([key]) => key);
     if (matches.length || skip) { state.slots.preferences = matches; state.step = "budget"; accepted = true; }
@@ -118,7 +146,7 @@ function applyDialogueTurn(current = createDialogueState(), input = "") {
     const amount = text.match(/\d{2,3}/)?.[0];
     if (amount && Number(amount) >= 100 && Number(amount) <= 300) { state.slots.budget = Number(amount); state.step = "ready"; accepted = true; }
     else if (skip) { state.slots.budget = null; state.step = "ready"; accepted = true; }
-  } else if (state.step === "ready" && /推薦|開始|好|可以|是/.test(text)) {
+  } else if (state.step === "ready" && /推薦|開始|好|可以|是|幫我選|直接點|第一名/.test(text)) {
     accepted = true;
   }
   if (accepted) {

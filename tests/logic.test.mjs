@@ -16,6 +16,29 @@ test("hard constraints filter allergies, avoided foods, spice, and over-budget i
   assert.deepEqual(rankDishes(sampleDishes, profile).map((dish) => dish.id).sort(), [1, 4]);
 });
 
+test("avoid lists also match dish names when the ingredient is not in the allergen field", () => {
+  const lamb = [{ id: 31, name: "麻辣羊肉鍋", price: 180, eta: 25, allergens: [], spicy: false, tags: [] }];
+  assert.deepEqual(rankDishes(lamb, { ...profile, noSpicy: false, avoid: ["羊肉"] }), []);
+});
+
+test("hard constraints exclude closed shops and user-selected distance overflow", () => {
+  const candidates = [
+    { id: 11, name: "近店便當", price: 120, eta: 20, distanceKm: 0.7, openNow: true, allergens: [], spicy: false, tags: [] },
+    { id: 12, name: "遠店便當", price: 120, eta: 20, distanceKm: 1.6, openNow: true, allergens: [], spicy: false, tags: [] },
+    { id: 13, name: "已打烊便當", price: 120, eta: 20, distanceKm: 0.4, openNow: false, allergens: [], spicy: false, tags: [] }
+  ];
+  assert.deepEqual(rankDishes(candidates, { ...profile, maxDistanceKm: 1 }).map((dish) => dish.id), [11]);
+  assert.deepEqual(rankDishes(candidates, { ...profile, maxDistanceKm: null }).map((dish) => dish.id), [11, 12]);
+});
+
+test("distance acts as a soft ranking weight when no maximum distance is set", () => {
+  const candidates = [
+    { id: 21, name: "近店", price: 120, eta: 20, distanceKm: 0.3, openNow: true, allergens: [], spicy: false, tags: [] },
+    { id: 22, name: "遠店", price: 120, eta: 20, distanceKm: 2.4, openNow: true, allergens: [], spicy: false, tags: [] }
+  ];
+  assert.equal(rankDishes(candidates, { ...profile, maxDistanceKm: null })[0].id, 21);
+});
+
 test("soft preference strength changes ranking without changing hard constraints", () => {
   const before = rankDishes(sampleDishes, profile);
   const afterProfile = { ...profile, soft: { ...profile.soft, 微甜: 0.95, 清淡: 0.1, 熱食: 0.1 } };
@@ -137,18 +160,21 @@ test("conversation captures structured answers and preserves its step on off-top
   let conversation = createDialogueState();
   let result = applyDialogueTurn(conversation, "飯類");
   conversation = result.state;
-  assert.equal(conversation.step, "preferences");
+  assert.equal(conversation.step, "distance");
   assert.equal(conversation.slots.mealType, "飯類");
   result = applyDialogueTurn(conversation, "今天天氣不錯");
   conversation = result.state;
   assert.equal(result.reason, "off-topic");
-  assert.equal(conversation.step, "preferences");
+  assert.equal(conversation.step, "distance");
   assert.equal(conversation.slots.mealType, "飯類");
   assert.equal(conversation.offTopicCount, 1);
-  result = applyDialogueTurn(conversation, "不想吃麵");
-  assert.equal(result.reason, "off-topic");
-  assert.equal(result.state.step, "preferences");
-  result = applyDialogueTurn(result.state, "清淡、少糖");
+  result = applyDialogueTurn(conversation, "附近 1 公里");
+  conversation = result.state;
+  assert.equal(conversation.step, "hardConstraints");
+  assert.equal(conversation.slots.maxDistanceKm, 1);
+  conversation = applyDialogueTurn(conversation, "目前都正確").state;
+  assert.equal(conversation.step, "preferences");
+  result = applyDialogueTurn(conversation, "清淡、少糖");
   conversation = result.state;
   assert.equal(conversation.step, "budget");
   assert.deepEqual(conversation.slots.preferences, ["清淡", "少糖"]);
@@ -158,12 +184,25 @@ test("conversation can skip, resume after reload, finish, and restart without lo
   let conversation = createDialogueState();
   conversation = applyDialogueTurn(conversation, "隨便").state;
   const resumed = JSON.parse(JSON.stringify(conversation));
-  assert.equal(resumed.step, "preferences");
-  conversation = applyDialogueTurn(resumed, "都可以").state;
+  assert.equal(resumed.step, "distance");
+  conversation = applyDialogueTurn(resumed, "距離不限").state;
+  conversation = applyDialogueTurn(conversation, "目前都正確").state;
+  conversation = applyDialogueTurn(conversation, "都可以").state;
   conversation = applyDialogueTurn(conversation, "沿用平常預算").state;
   assert.equal(conversation.step, "ready");
   assert.equal(applyDialogueTurn(conversation, "開始推薦").accepted, true);
   const restarted = applyDialogueTurn(conversation, "重來").state;
   assert.equal(restarted.step, "mealType");
   assert.equal(restarted.slots.mealType, null);
+});
+
+test("conversation treats newly stated allergies as hard restrictions and supports skipping the prompt", () => {
+  let conversation = createDialogueState({ allergies: ["花生"], avoid: ["羊肉"] });
+  conversation = applyDialogueTurn(conversation, "飯類").state;
+  conversation = applyDialogueTurn(conversation, "距離不限").state;
+  conversation = applyDialogueTurn(conversation, "補充限制").state;
+  assert.equal(conversation.step, "extraRestrictions");
+  conversation = applyDialogueTurn(conversation, "魚類過敏").state;
+  assert.deepEqual(conversation.slots.extraRestrictions, ["魚類"]);
+  assert.equal(conversation.step, "preferences");
 });
