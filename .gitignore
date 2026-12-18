@@ -1,0 +1,19 @@
+# 個人資料與執行期檔案：絕不進 repo
+app.db
+app.db-shm
+app.db-wal
+*.db
+*.sqlite
+.env
+.env.*
+blobs/
+
+# 建置產物與依賴
+node_modules/
+client/dist/
+server/dist/
+.bun-cache/
+.tsbuildinfo
+
+# 系統檔
+.DS_Store
