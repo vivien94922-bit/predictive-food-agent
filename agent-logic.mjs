@@ -36,3 +36,10 @@ export function withDeadline(start,ms){
   Promise.resolve().then(start).then(v=>{clearTimeout(timer);resolve(v);},e=>{clearTimeout(timer);reject(e);});
  });
 }
+
+export function locationErrorMessage(code){
+ if(code===1)return "定位權限遭拒。請在網址列的網站設定允許位置，再按重新定位。";
+ if(code===2)return "裝置無法取得位置。請確認 Windows 位置服務已開啟，再重試。";
+ if(code===3)return "定位逾時。請確認位置服務與網路後重試。";
+ return "定位未完成。請確認瀏覽器及 Windows 位置權限後重試。";
+}

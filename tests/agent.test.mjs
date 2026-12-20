@@ -25,3 +25,11 @@ test("deadline accepts a response and propagates failures",async()=>{
  assert.equal(await withDeadline(()=>42,100),42);
  await assert.rejects(withDeadline(()=>Promise.reject(Error("denied")),100),/denied/);
 });
+
+import {locationErrorMessage} from "../agent-logic.mjs";
+test("location failures explain permission, device and timeout separately",()=>{
+ assert.match(locationErrorMessage(1),/權限/);
+ assert.match(locationErrorMessage(2),/Windows/);
+ assert.match(locationErrorMessage(3),/逾時/);
+ assert.match(locationErrorMessage(undefined),/重試/);
+});
