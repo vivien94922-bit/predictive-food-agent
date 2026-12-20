@@ -16,3 +16,12 @@ test("request requires confirmation and remains unsubmitted",()=>{
 test("negative feedback is retained",()=>{
  assert.equal(learnFeedback({shop:"店"},{rating:1,again:"否"}).preference,"降低此品項推薦");
 });
+
+import {withDeadline} from "../agent-logic.mjs";
+test("location deadline rejects when permission never resolves",async()=>{
+ await assert.rejects(withDeadline(()=>new Promise(()=>{}),10),/逾時/);
+});
+test("deadline accepts a response and propagates failures",async()=>{
+ assert.equal(await withDeadline(()=>42,100),42);
+ await assert.rejects(withDeadline(()=>Promise.reject(Error("denied")),100),/denied/);
+});

@@ -1,4 +1,4 @@
-import {intentOf,rankNearby,makeRequest,learnFeedback} from "./agent-logic.mjs";
+import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,quietStart:"22:00",quietEnd:"08:00",times:["08:00","12:00","18:00","22:00"],budget:200,records:[],closed:{}};
@@ -8,24 +8,41 @@ function say(text,mine=false){const el=document.createElement("div");el.classNam
 function button(label,fn,parent=quick){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;parent.append(b);return b;}
 function choices(items){quick.replaceChildren();for(const [label,fn] of items)button(label,fn);}
 function updateContext(){context.textContent=new Date().toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit"})+" · "+weather+" · "+(coords?"已定位":"未定位");}
+let locationAttempt=0;
 async function locate(){
- if(!navigator.geolocation){weather="定位不可用";updateContext();manual();return;}
- navigator.geolocation.getCurrentPosition(async p=>{
-  coords={lat:p.coords.latitude,lon:p.coords.longitude};weather="位置已取得";updateContext();
-  try{const q=new URLSearchParams({latitude:coords.lat,longitude:coords.lon,current:"temperature_2m,weather_code"});const r=await fetch("https://api.open-meteo.com/v1/forecast?"+q);if(!r.ok)throw Error();const d=(await r.json()).current;weather=(d.weather_code>=51?"雨雪":d.weather_code===0?"晴":"多雲")+" "+d.temperature_2m+"°C";}catch{weather="天氣暫時無法取得";}updateContext();
- },()=>{weather="定位失敗";updateContext();manual();},{timeout:12000});
+ const attempt=++locationAttempt;
+ weather="正在定位";updateContext();
+ try{
+  if(!navigator.geolocation)throw new Error("定位不可用");
+  const p=await withDeadline(()=>new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{timeout:8000,maximumAge:60000})),10000);
+  if(attempt!==locationAttempt)return;
+  coords={lat:p.coords.latitude,lon:p.coords.longitude};weather="正在取得天氣";updateContext();
+  try{
+   const q=new URLSearchParams({latitude:coords.lat,longitude:coords.lon,current:"temperature_2m,weather_code"});
+   const d=await withDeadline(async()=>{
+    const r=await fetch("https://api.open-meteo.com/v1/forecast?"+q,{signal:AbortSignal.timeout(8000)});
+    if(!r.ok)throw Error();return (await r.json()).current;
+   },9000);
+   if(attempt!==locationAttempt)return;
+   weather=(d.weather_code>=51?"雨雪":d.weather_code===0?"晴":"多雲")+" "+d.temperature_2m+"°C";
+  }catch{if(attempt!==locationAttempt)return;weather="天氣暫時無法取得";}
+  updateContext();
+ }catch{
+  if(attempt!==locationAttempt)return;
+  weather="定位未完成";updateContext();manual();
+ }
 }
 function dialog(title,fields,onSubmit){
  const d=document.createElement("dialog"),form=document.createElement("form");const h=document.createElement("h2");h.textContent=title;d.append(h);d.append(form);
  const controls={};
- for(const [key,label,value,type="text"] of fields){const l=document.createElement("label");l.textContent=label;const el=document.createElement("input");el.type=type;el.value=value??"";el.required=key!=="hard"&&key!=="custom";l.append(el);form.append(l);controls[key]=el;}
+ for(const [key,label,value,type="text"] of fields){const l=document.createElement("label");l.textContent=label;const el=document.createElement("input");el.type=type;if(type==="number")el.step="any";el.value=value??"";el.required=key!=="hard"&&key!=="custom";l.append(el);form.append(l);controls[key]=el;}
  const actions=document.createElement("div");actions.className="actions";form.append(actions);
  const submit=document.createElement("button");submit.type="submit";submit.textContent="確認";actions.append(submit);
  button("取消",()=>d.close(),actions);
  form.onsubmit=e=>{e.preventDefault();const values=Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.value]));try{onSubmit(values);d.close();}catch(err){say(err.message);}};
  d.onclose=()=>d.remove();document.body.append(d);d.showModal();
 }
-function manual(){say("無法自動定位。請輸入所在位置的緯度與經度，或允許瀏覽器定位後重試。");choices([["手動設定位置",()=>dialog("設定位置",[["lat","緯度","","number"],["lon","經度","","number"]],v=>{const lat=Number(v.lat),lon=Number(v.lon);if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw Error("座標格式錯誤");coords={lat,lon};weather="手動位置";updateContext();say("位置已設定。");})],["重新定位",locate]]);}
+function manual(){say("無法自動定位。請輸入所在位置的緯度與經度，或允許瀏覽器定位後重試。");choices([["手動設定位置",()=>dialog("設定位置",[["lat","緯度","","number"],["lon","經度","","number"]],v=>{const lat=Number(v.lat),lon=Number(v.lon);if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw Error("座標格式錯誤");locationAttempt++;coords={lat,lon};weather="手動位置，天氣未更新";updateContext();say("位置已設定。");})],["重新定位",locate]]);}
 function settings(){dialog("飲食與提醒設定",[["hard","絕對不吃／過敏原（逗號分隔）",prefs.hard.join("、")],["budget","含外送費預算",prefs.budget,"number"],["active","主動詢問（1 開 / 0 關）",prefs.active?1:0,"number"],["quietStart","勿擾開始",prefs.quietStart,"time"],["quietEnd","勿擾結束",prefs.quietEnd,"time"],...prefs.times.map((t,i)=>["t"+i,["早餐","午餐","晚餐","宵夜"][i],t,"time"])],v=>{prefs.hard=v.hard.split(/[、,，]/).map(s=>s.trim()).filter(Boolean);prefs.budget=Math.max(1,Number(v.budget));prefs.active=v.active==="1";prefs.quietStart=v.quietStart;prefs.quietEnd=v.quietEnd;prefs.times=[0,1,2,3].map(i=>v["t"+i]);save();say("設定已更新。");});}
 document.querySelector("#settings").onclick=settings;
 async function search(text){

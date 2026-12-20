@@ -29,3 +29,10 @@ export function learnFeedback(record,feedback){
  return {...record,feedback:{...feedback},preference:feedback.again==="否"||feedback.rating<=2?"降低此品項推薦":"保留正向偏好"};
 }
 
+
+export function withDeadline(start,ms){
+ return new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(new Error("等待逾時")),ms);
+  Promise.resolve().then(start).then(v=>{clearTimeout(timer);resolve(v);},e=>{clearTimeout(timer);reject(e);});
+ });
+}
