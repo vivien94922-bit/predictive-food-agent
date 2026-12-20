@@ -64,3 +64,25 @@ test("evening greeting respects meal confirmation and quiet hours",()=>{
  assert.doesNotMatch(mealGreeting(evening,true),/想吃/);
  assert.doesNotMatch(mealGreeting(evening,false,true),/想吃/);
 });
+
+
+test("thirst and curry select the corresponding category",()=>{
+ assert.equal(intentOf("我口渴了").category,"飲料");
+ assert.equal(intentOf("想吃咖哩飯").category,"咖哩");
+ const shops=[
+  {name:"茶飲店",cuisines:["飲料"],isDeliveryAvailable:true,distanceKm:1,rating:4.5},
+  {name:"咖哩屋",cuisines:["咖哩"],isDeliveryAvailable:true,distanceKm:1,rating:4.7}
+ ];
+ assert.equal(rankNearby(shops,intentOf("口渴"))[0].name,"茶飲店");
+ assert.equal(rankNearby(shops,intentOf("想吃咖哩"))[0].name,"咖哩屋");
+});
+test("default ranking uses ratings, distance and preferences while excluding known restrictions",()=>{
+ const shops=[
+  {name:"牛肉店",cuisines:["牛肉"],isDeliveryAvailable:true,distanceKm:0.1,rating:5},
+  {name:"日式店",cuisines:["日式"],isDeliveryAvailable:true,distanceKm:0.5,rating:4.6},
+  {name:"麵店",cuisines:["麵"],isDeliveryAvailable:true,distanceKm:0.4,rating:4.5}
+ ];
+ const ranked=rankNearby(shops,intentOf("推薦"),200,[],{hard:["牛肉"],disliked:[],liked:["日式"]});
+ assert.deepEqual(ranked.map(s=>s.name),["日式店","麵店"]);
+});
+
