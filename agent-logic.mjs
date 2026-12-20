@@ -43,3 +43,56 @@ export function locationErrorMessage(code){
  if(code===3)return "定位逾時。請確認位置服務與網路後重試。";
  return "定位未完成。請確認瀏覽器及 Windows 位置權限後重試。";
 }
+
+export function distanceMeters(a,b){
+ if(!a||!b)return Infinity;
+ const rad=n=>n*Math.PI/180;
+ const dlat=rad(b.lat-a.lat),dlon=rad(b.lon-a.lon);
+ const h=Math.sin(dlat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dlon/2)**2;
+ return 6371000*2*Math.atan2(Math.sqrt(h),Math.sqrt(Math.max(0,1-h)));
+}
+export function mealWindow(now,times){
+ const minutes=now.getHours()*60+now.getMinutes();
+ const day=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+ let best=null;
+ for(const offset of [-1,0,1])for(let i=0;i<times.length;i++){
+  const [h,m]=times[i].split(":").map(Number);
+  if(!Number.isFinite(h)||!Number.isFinite(m))continue;
+  const date=new Date(day);date.setDate(date.getDate()+offset);date.setHours(h,m,0,0);
+  const delta=(now-date)/60000;
+  if(delta>=-30&&delta<=120&&(!best||Math.abs(delta)<Math.abs(best.delta)))best={index:i,date,delta,key:date.getFullYear()+"-"+(date.getMonth()+1)+"-"+date.getDate()+":"+i};
+ }
+ return best;
+}
+export function inQuietTime(hh,a,b){
+ if(a===b)return false;
+ return a<b?hh>=a&&hh<b:hh>=a||hh<b;
+}
+export function parseCalendar(ics){
+ const unfolded=ics.replace(/\r?\n[ \t]/g,"");
+ const events=[];
+ for(const block of unfolded.split("BEGIN:VEVENT").slice(1)){
+  const part=block.split("END:VEVENT")[0];
+  const field=name=>part.match(new RegExp("^"+name+"(?:;[^:\\r\\n]+)?:([^\\r\\n]*)","m"))?.[1]?.trim()||"";
+  const start=field("DTSTART"),summary=field("SUMMARY"),uid=field("UID");
+  const m=start.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?/);
+  if(!m||!uid||!summary)continue;
+  const [,y,mo,d,h,mi,sec,z]=m;
+  const date=z?new Date(Date.UTC(+y,+mo-1,+d,+h,+mi,+(sec||0))):new Date(+y,+mo-1,+d,+h,+mi,+(sec||0));
+  if(!Number.isFinite(date.getTime()))continue;
+  if(/咖啡|朋友|聚會|約會|聚餐|coffee|café|cafe/i.test(summary)){
+   events.push({id:uid+":"+date.toISOString(),start:date.toISOString(),kind:"社交行程"});
+  }
+ }
+ return events;
+}
+export function reminderDecision({now,times,closed,active,quietStart,quietEnd,events=[],seen={},home=false,rain=false}){
+ if(!active)return null;
+ const hh=String(now.getHours()).padStart(2,"0")+":"+String(now.getMinutes()).padStart(2,"0");
+ if(inQuietTime(hh,quietStart,quietEnd))return null;
+ const event=events.find(e=>!seen[e.id]&&new Date(e.start)-now<=60*60000&&new Date(e.start)-now>=-30*60000);
+ if(event)return {type:"social",key:event.id};
+ const meal=mealWindow(now,times);
+ if(meal&&!closed[meal.key])return {type:"meal",key:meal.key,index:meal.index,context:home&&rain?"下雨且在家":"接近用餐時間"};
+ return null;
+}

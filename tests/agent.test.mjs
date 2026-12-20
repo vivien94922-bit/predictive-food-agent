@@ -33,3 +33,26 @@ test("location failures explain permission, device and timeout separately",()=>{
  assert.match(locationErrorMessage(3),/逾時/);
  assert.match(locationErrorMessage(undefined),/重試/);
 });
+
+import {distanceMeters,mealWindow,inQuietTime,parseCalendar,reminderDecision} from "../agent-logic.mjs";
+test("home distance and overnight quiet hours",()=>{
+ assert.equal(distanceMeters({lat:25,lon:121},{lat:25,lon:121}),0);
+ assert.ok(distanceMeters({lat:25,lon:121},{lat:25.01,lon:121})>1000);
+ assert.equal(inQuietTime("23:00","22:00","08:00"),true);
+ assert.equal(inQuietTime("12:00","22:00","08:00"),false);
+});
+test("meal acknowledgement applies to one meal only",()=>{
+ const now=new Date(2026,11,21,12,0),times=["08:00","12:00","18:00","22:00"];
+ const meal=mealWindow(now,times);
+ const args={now,times,active:true,quietStart:"22:00",quietEnd:"08:00",closed:{}};
+ assert.equal(reminderDecision(args).type,"meal");
+ assert.equal(reminderDecision({...args,closed:{[meal.key]:true}}),null);
+ assert.equal(reminderDecision({...args,now:new Date(2026,11,21,18,0),closed:{[meal.key]:true}}).index,2);
+});
+test("calendar social event is acknowledged once",()=>{
+ const events=parseCalendar("BEGIN:VEVENT\nUID:abc\nDTSTART:20261221T130000\nSUMMARY:與朋友去咖啡廳\nEND:VEVENT");
+ assert.equal(events.length,1);
+ const args={now:new Date(2026,11,21,12,30),times:[],active:true,quietStart:"22:00",quietEnd:"08:00",closed:{},events};
+ assert.equal(reminderDecision(args).type,"social");
+ assert.equal(reminderDecision({...args,seen:{[events[0].id]:true}}),null);
+});

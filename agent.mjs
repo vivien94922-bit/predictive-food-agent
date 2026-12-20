@@ -1,8 +1,9 @@
-import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage} from "./agent-logic.mjs";
+import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,quietStart:"22:00",quietEnd:"08:00",times:["08:00","12:00","18:00","22:00"],budget:200,records:[],closed:{}};
 let coords=null,weather="天氣取得中",lastIntent={},lastShops=[],selected=null,lastCheck=0,home=false,place="";
+prefs.closed ||= {};prefs.events ||= [];prefs.seen ||= {};
 const save=()=>localStorage.setItem("pfa-agent",JSON.stringify(prefs));
 function say(text,mine=false){const el=document.createElement("div");el.className="bubble"+(mine?" mine":"");el.textContent=text;thread.append(el);thread.scrollTop=thread.scrollHeight;}
 function button(label,fn,parent=quick){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;parent.append(b);return b;}
@@ -89,7 +90,7 @@ async function search(text){
 function draft(){if(!selected)return;
  dialog("最後確認 · "+selected.name,[["item","品項與數量",""],["custom","客製需求",""],["total","含費用預估總價","","number"],["payment","付款方式",""],["address","本次外送門牌與樓層",""]],v=>{
   const req=makeRequest({...v,shop:selected.name,total:Number(v.total)},true);
-  prefs.records.unshift({id:Date.now(),shop:req.shop,item:req.item,total:req.total,status:req.status,submitted:false});prefs.closed[mealKey()]=true;save();
+  prefs.records.unshift({id:Date.now(),shop:req.shop,item:req.item,total:req.total,status:req.status,submitted:false});save();
   say("已建立訂餐請求：\n"+req.shop+" · "+req.item+"\n預估 NT$ "+req.total+" · "+req.payment+"\n狀態：待執行。尚未送至平台，未扣款。");
   choices([["查看請求",history],["留下回饋",feedback]]);
  });}
@@ -97,25 +98,60 @@ function history(){say(prefs.records.length?prefs.records.map(r=>r.shop+" · "+r
 function feedback(){const r=prefs.records[0];if(!r){say("目前沒有可回饋的請求。");return;}
  dialog("用餐回饋",[["rating","評分 1–5","5","number"],["detail","口味、份量與價格感受",""],["again","會再點嗎？是／否","是"]],v=>{if(+v.rating<1||+v.rating>5)throw Error("請輸入 1–5 星");Object.assign(r,learnFeedback(r,{...v,rating:+v.rating}));save();say("已記錄回饋，下次推薦會參考。");});
 }
-async function send(text){say(text,true);if(/設定/.test(text))return settings();if(/訂單|請求紀錄/.test(text))return history();if(/回饋|評價/.test(text))return feedback();if(/吃過|已訂|不要了|拒絕/.test(text)){prefs.closed[new Date().toDateString()]=true;save();say("好的，這餐不再提醒。");return;}
+async function send(text){say(text,true);if(/行事曆|住家/.test(text))return contextSettings();if(/設定/.test(text))return settings();if(/訂單|請求紀錄/.test(text))return history();if(/回饋|評價/.test(text))return feedback();if(/已用餐|已經用餐|吃過|已吃/.test(text)){prefs.closed[mealKey()]=true;delete prefs.pending;save();choices([]);say("已記錄這餐用過餐，這餐不再提醒。");return;}
+ if(/不要了|拒絕/.test(text)){say("好的，先不找餐。未確認用餐前仍會依設定提醒。");return;}
  if(/確認|下單/.test(text)&&selected)return draft();
  if(/^[123一二三]$/.test(text.trim())&&lastShops.length){const i={"1":0,"2":1,"3":2,"一":0,"二":1,"三":2}[text.trim()];if(lastShops[i]){selected=lastShops[i];return draft();}}
  await search(text);
 }
 document.querySelector("#compose").onsubmit=e=>{e.preventDefault();const t=input.value.trim();if(t){input.value="";send(t);}};
 document.querySelector("#voice").onclick=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){say("此瀏覽器不支援語音輸入，請使用文字。");return;}const r=new R();r.lang="zh-TW";r.onresult=e=>{input.value=e.results[0][0].transcript;input.focus();};r.onerror=()=>say("語音輸入無法使用，請改用文字。");r.start();};
-function mealKey(){
- const now=new Date(),minute=now.getHours()*60+now.getMinutes();
- const distances=prefs.times.map(t=>Math.abs((+t.slice(0,2)*60 + +t.slice(3))-minute));
- return now.toDateString()+":"+distances.indexOf(Math.min(...distances));
+function mealKey(){return prefs.pending?.key||mealWindow(new Date(),prefs.times)?.key||new Date().toDateString()+":outside";}
+function contextSettings(){
+ choices([
+  ["匯入手機行事曆",importCalendar],
+  ["將目前位置設為家",()=>{if(!coords){say("請先完成定位。");return;}if(!window.confirm("將目前座標儲存在此瀏覽器作為住家位置？"))return;prefs.home={...coords};save();say("已設定住家位置。");}],
+  ["刪除行事曆與住家位置",()=>{delete prefs.home;prefs.events=[];prefs.seen={};save();say("已刪除本機行事曆與住家位置。");}]
+ ]);
+ say("可匯入 .ics 行事曆，或設定目前位置為家。行事曆資料僅在此瀏覽器處理。");
+}
+function importCalendar(){
+ const picker=document.createElement("input");picker.type="file";picker.accept=".ics,text/calendar";
+ picker.onchange=async()=>{try{const file=picker.files[0];if(!file)return;if(file.size>5000000)throw Error();const events=parseCalendar(await file.text());prefs.events=events;save();say("已匯入 "+events.length+" 筆社交行程。重複行程與全日事件暫不支援。");}catch{say("無法讀取行事曆，請選擇有效的 .ics 檔。");}};
+ picker.click();
 }
 function check(){
- updateContext();if(!prefs.active||prefs.closed[new Date().toDateString()])return;
- const now=new Date(),hh=String(now.getHours()).padStart(2,"0")+":"+String(now.getMinutes()).padStart(2,"0");
- const a=prefs.quietStart,b=prefs.quietEnd;if(a<b?hh>=a&&hh<b:hh>=a||hh<b)return;
- const near=prefs.times.some(t=>Math.abs((+t.slice(0,2)*60 + +t.slice(3))-(now.getHours()*60+now.getMinutes()))<=30);
- if(near&&Date.now()-lastCheck>=1800000){lastCheck=Date.now();say("快到用餐時間了，要幫你找餐點嗎？");choices([["要",()=>send("幫我找附近餐點")],["吃過了",()=>send("吃過了")],["這餐不用",()=>send("拒絕")]]);}
+ updateContext();
+ const now=new Date();
+ const hh=String(now.getHours()).padStart(2,"0")+":"+String(now.getMinutes()).padStart(2,"0");
+ if(!prefs.active||inQuietTime(hh,prefs.quietStart,prefs.quietEnd))return;
+ let decision=reminderDecision({now,times:prefs.times,closed:prefs.closed,active:prefs.active,quietStart:prefs.quietStart,quietEnd:prefs.quietEnd,events:prefs.events,seen:prefs.seen,home:distanceMeters(coords,prefs.home)<200,rain:weather.includes("雨")});
+ if(decision?.type!=="social"&&prefs.pending&&!prefs.closed[prefs.pending.key])decision={type:"meal",...prefs.pending,context:distanceMeters(coords,prefs.home)<200&&weather.includes("雨")?"下雨且在家":"尚未確認用餐"};
+ if(!decision)return;
+ if(decision.type==="social"){
+  prefs.seen[decision.key]=true;save();
+  say("你有一個即將到來的社交行程，祝你和朋友相聚愉快。");
+  choices([["謝謝關心",()=>choices([])]]);return;
+ }
+ const last=prefs.lastReminded||{};
+ if(last.key===decision.key&&Date.now()-last.at<1800000)return;
+ prefs.pending={key:decision.key,index:decision.index};prefs.lastReminded={key:decision.key,at:Date.now()};save();
+ const meal=["早餐","午餐","晚餐","宵夜"][decision.index];
+ const previous=prefs.records.find(r=>r.feedback?.rating>=4);
+ const guess=previous?"你之前喜歡的「"+previous.item+"」":weather.includes("雨")?"熱湯麵":["飯糰","便當","麵食","麵食"][decision.index];
+ say((decision.context==="下雨且在家"?"外面下雨，你目前在家。":decision.context==="尚未確認用餐"?"還沒收到"+meal+"已用餐的確認。":"接近"+meal+"時間了。")+"我猜你可能想吃"+guess+"，要幫你找嗎？");
+ choices([["要",()=>send(guess)],["我已經用餐過",()=>send("我已經用餐過，吃過了")],["稍後再問",()=>{say("好的，稍後再關心你。");choices([]);} ],["行事曆／住家",contextSettings]]);
 }
 say("你好，我是飯糰助理。告訴我想吃什麼，我會依附近店家和預算幫你比較。");
-choices([["找餐點",()=>{input.value="想吃午餐";input.focus();}],["飲食設定",settings],["訂餐請求",history]]);
-locate();check();setInterval(check,1800000);
+choices([["找餐點",()=>{input.value="想吃午餐";input.focus();}],["飲食設定",settings],["行事曆／住家",contextSettings],["訂餐請求",history]]);
+locate();check();setInterval(async()=>{await refreshWeather();check();},1800000);
+
+async function refreshWeather(){
+ if(!coords)return;
+ try{
+  const q=new URLSearchParams({latitude:coords.lat,longitude:coords.lon,current:"temperature_2m,weather_code"});
+  const r=await fetch("https://api.open-meteo.com/v1/forecast?"+q,{signal:AbortSignal.timeout(8000)});
+  if(!r.ok)throw Error();const d=(await r.json()).current;
+  weather=(d.weather_code>=51?"雨雪":d.weather_code===0?"晴":"多雲")+" "+d.temperature_2m+"°C";
+ }catch{weather="天氣暫時無法取得";}updateContext();
+}
