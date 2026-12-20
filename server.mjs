@@ -1,0 +1,54 @@
+import {createServer} from "node:http";
+import {readFile} from "node:fs/promises";
+import {pathToFileURL} from "node:url";
+import {fetchNearbyShops} from "./foodpanda.mts";
+import {parseRequest} from "./request.mjs";
+
+export function validCoordinates(lat, lon) {
+  return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180;
+}
+export async function interpret(text, key=process.env.OPENAI_API_KEY) {
+  const fallback=parseRequest(text);
+  if(!key)return {...fallback,model:"local"};
+  try {
+    const res=await fetch("https://api.openai.com/v1/chat/completions",{
+      method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
+      body:JSON.stringify({model:process.env.OPENAI_MODEL||"gpt-4o-mini",response_format:{type:"json_object"},messages:[
+        {role:"system",content:"Extract food or restaurant search keyword from Traditional Chinese request. Return JSON {query:string,budget:number|null}. For general meals use empty query. Never invent data."},
+        {role:"user",content:text}]}),signal:AbortSignal.timeout(15000)});
+    if(!res.ok)throw Error();
+    const obj=JSON.parse((await res.json()).choices[0].message.content);
+    if(typeof obj.query!=="string"||!(obj.budget==null||Number.isFinite(obj.budget)&&obj.budget>0))throw Error();
+    return {query:obj.query.slice(0,80),budget:obj.budget,model:"remote"};
+  }catch{return {...fallback,model:"local"};}
+}
+const files=new Map([["/","index.html"],["/styles.css","styles.css"],["/chat.js","chat.js"],["/request.mjs","request.mjs"]]);
+export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={}) {
+  return createServer(async(req,res)=>{
+    const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
+    try{
+      const url=new URL(req.url,"http://localhost");
+      if(req.method==="GET"&&url.pathname==="/api/shops"){
+        const lat=Number(url.searchParams.get("lat")),lon=Number(url.searchParams.get("lon"));
+        if(!url.searchParams.has("lat")||!url.searchParams.has("lon")||!validCoordinates(lat,lon))return send(400,{error:"位置格式錯誤"});
+        return send(200,await nearby(lat,lon));
+      }
+      if(req.method==="POST"&&url.pathname==="/api/interpret"){
+        let body="";for await(const chunk of req){body+=chunk;if(body.length>4000)return send(413,{error:"內容過長"});}
+        const data=JSON.parse(body);
+        if(typeof data.text!=="string"||!data.text.trim()||data.text.length>1000)return send(400,{error:"需求格式錯誤"});
+        return send(200,await interpretRequest(data.text,data.local?"":undefined));
+      }
+      if(req.method==="GET"&&files.has(url.pathname)){
+        const file=files.get(url.pathname);
+        const mime=file.endsWith(".html")?"text/html":file.endsWith(".css")?"text/css":"text/javascript";
+        res.writeHead(200,{"Content-Type":mime+"; charset=utf-8"});return res.end(await readFile(new URL(file,import.meta.url)));
+      }
+      send(404,{error:"找不到頁面"});
+    }catch{send(503,{error:"服務暫時無法使用"});}
+  });
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  createApp().listen(Number(process.env.PORT||3000),"127.0.0.1",()=>console.log("食刻 http://127.0.0.1:"+(process.env.PORT||3000)));
+}
+
