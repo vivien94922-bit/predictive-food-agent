@@ -1,9 +1,1 @@
-<!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>食刻｜Foodpanda 點餐代理</title><link rel="stylesheet" href="styles.css"></head>
-<body><main class="chat-shell">
-<header><div class="mark">食</div><div><strong>食刻</strong><small>Foodpanda 智慧點餐代理</small></div><label class="model">智慧模型 <select id="model"><option value="auto">自動</option><option value="local">本機規則</option></select></label></header>
-<section id="messages" aria-live="polite"><article class="bubble">你好！告訴我想吃什麼、預算多少。我可以依位置找附近的 Foodpanda 店家，幫你比較並前往官方頁面確認訂餐。</article></section>
-<div class="suggestions"><button data-prompt="想吃午餐，預算 200 元">找午餐</button><button data-prompt="想喝飲料">找飲料</button><button id="locate">使用目前位置</button></div>
-<form id="composer"><input id="message" placeholder="例如：想吃雞肉飯，預算 200 元" autocomplete="off" required><button type="submit">送出 ↑</button></form>
-<p class="notice">訂單需在 Foodpanda 官方頁面完成確認與付款。</p>
-</main><script type="module" src="chat.js"></script></body></html>
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Predictive Food Agent</title><link rel="stylesheet" href="/styles.css"></head><body><main class="agent"><header><div class="mark">✦</div><div><strong>飯糰助理</strong><small>Predictive Food Agent</small></div><button id="settings">設定</button></header><div id="context" class="context" role="status">正在取得位置與天氣…</div><section id="thread" aria-live="polite"></section><div id="quick"></div><form id="compose"><input id="input" placeholder="告訴我想吃什麼…" required autocomplete="off"><button type="button" id="voice" aria-label="語音輸入">語音</button><button type="submit">送出</button></form><small class="foot">店家資料以平台即時回傳為準。訂餐請求尚未送至平台。</small></main><script type="module" src="/agent.mjs"></script></body></html>

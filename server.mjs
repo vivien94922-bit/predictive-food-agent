@@ -22,7 +22,7 @@ export async function interpret(text, key=process.env.OPENAI_API_KEY) {
     return {query:obj.query.slice(0,80),budget:obj.budget,model:"remote"};
   }catch{return {...fallback,model:"local"};}
 }
-const files=new Map([["/","index.html"],["/styles.css","styles.css"],["/chat.js","chat.js"],["/request.mjs","request.mjs"]]);
+const files=new Map([["/","index.html"],["/styles.css","styles.css"],["/chat.js","chat.js"],["/request.mjs","request.mjs"],["/agent.mjs","agent.mjs"],["/agent-logic.mjs","agent-logic.mjs"]]);
 export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={}) {
   return createServer(async(req,res)=>{
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
@@ -51,4 +51,7 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   createApp().listen(Number(process.env.PORT||3000),"127.0.0.1",()=>console.log("食刻 http://127.0.0.1:"+(process.env.PORT||3000)));
 }
+
+
+
 

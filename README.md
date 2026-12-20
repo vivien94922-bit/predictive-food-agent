@@ -1,27 +1,35 @@
-# 食刻｜Foodpanda 對話點餐代理
-
-首頁只有對話、智慧模型選擇與定位入口。系統依位置查詢附近營業店家，依需求與距離列出最多三家，並提供各店的 Foodpanda 官方頁面。
+# Predictive Food Agent｜飯糰助理
 
 ## 執行
 
-需要 Node.js 24 以上。
+需要 Node.js 24 以上。在 PowerShell 執行
 
-```sh
+```powershell
+Set-Location "C:\Users\willy\OneDrive\桌面\系統分析"
 node server.mjs
 ```
 
-開啟 http://127.0.0.1:3000 。按「使用目前位置」授予瀏覽器定位權限，再輸入需求。
+開啟 http://127.0.0.1:3000 。保持終端機開啟。可選設定 OPENAI_API_KEY 與 OPENAI_MODEL 供需求解析使用。
 
-預設自動模式在設定 OPENAI_API_KEY 時使用 OpenAI 解析需求。可透過 OPENAI_MODEL 指定模型。未設定或模型服務失敗時使用本機規則。金鑰只由伺服器環境變數讀取。啟用遠端模型時，需求文字會傳送給 OpenAI。
+## 操作
 
-## 整合範圍
+開啟後允許定位。輸入「想喝紅茶，預算 200 元」，或按語音輸入。查看店家比較後選擇店家，填寫確認資料，建立待執行請求。輸入「訂單」查看紀錄，輸入「回饋」填寫評價。按設定編輯禁忌、餐時與勿擾時間。
 
-沿用原型的需求解析與推薦設計，並移植另一份專案的 Foodpanda 附近店家資料模組。舊版模擬流程與測試保留於 app.js、logic.js 和 tests/logic.test.mjs，首頁已改用 chat.js。
+此版本不會送出真實訂單或扣款。平台核准與執行服務仍待串接。詳見 FRONTEND_SPEC.md。
 
-目前只能查詢店家，無法取得即時菜單價格或直接建立 Foodpanda 訂單。使用者需開啟官方店家頁面選品、確認費用與付款。預算會顯示於對話供核對，尚無品項價格可供自動驗證。店家資料服務可能變動或無法連線，系統會顯示取得失敗。定位只在本次查詢使用。
+## 結構
+
+- index.html、styles.css　對話外殼與響應式樣式
+- agent.mjs　對話元件、定位、設定與請求流程
+- agent-logic.mjs　意圖、排序、確認與回饋規則
+- server.mjs　本機 HTTP 與模型解析
+- foodpanda.mts　店家資料轉接
+- request.mjs　舊版需求解析
+- tests/　自動測試
+- app.js、logic.js、產品設計文件　先前原型與設計資料
 
 ## 測試
 
-```sh
+```powershell
 node --test tests/*.test.mjs
 ```
