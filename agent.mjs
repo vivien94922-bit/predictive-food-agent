@@ -1,4 +1,4 @@
-import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime} from "./agent-logic.mjs";
+import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,quietStart:"22:00",quietEnd:"08:00",times:["08:00","12:00","18:00","22:00"],budget:200,records:[],closed:{}};
@@ -142,7 +142,10 @@ function check(){
  say((decision.context==="下雨且在家"?"外面下雨，你目前在家。":decision.context==="尚未確認用餐"?"還沒收到"+meal+"已用餐的確認。":"接近"+meal+"時間了。")+"我猜你可能想吃"+guess+"，要幫你找嗎？");
  choices([["要",()=>send(guess)],["我已經用餐過",()=>send("我已經用餐過，吃過了")],["稍後再問",()=>{say("好的，稍後再關心你。");choices([]);} ],["行事曆／住家",contextSettings]]);
 }
-say("你好，我是飯糰助理。告訴我想吃什麼，我會依附近店家和預算幫你比較。");
+const greetingNow=new Date();
+const greetingTime=String(greetingNow.getHours()).padStart(2,"0")+":"+String(greetingNow.getMinutes()).padStart(2,"0");
+say(mealGreeting(greetingNow,Boolean(prefs.closed[mealWindow(greetingNow,prefs.times)?.key]),!prefs.active||inQuietTime(greetingTime,prefs.quietStart,prefs.quietEnd)));
+
 choices([["找餐點",()=>{input.value="想吃午餐";input.focus();}],["飲食設定",settings],["行事曆／住家",contextSettings],["訂餐請求",history]]);
 locate();check();setInterval(async()=>{await refreshWeather();check();},1800000);
 

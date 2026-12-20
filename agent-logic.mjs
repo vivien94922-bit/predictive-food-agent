@@ -96,3 +96,9 @@ export function reminderDecision({now,times,closed,active,quietStart,quietEnd,ev
  if(meal&&!closed[meal.key])return {type:"meal",key:meal.key,index:meal.index,context:home&&rain?"下雨且在家":"接近用餐時間"};
  return null;
 }
+
+export function mealGreeting(now,alreadyAte=false,quiet=false){
+ const hour=now.getHours();
+ const greeting=hour<6?"凌晨好":hour<12?"早安":hour<18?"下午好":"晚上好";
+ return "寶寶"+greeting+"，"+(alreadyAte||quiet?"今天過得好嗎？":"想吃些甚麼嗎？");
+}
