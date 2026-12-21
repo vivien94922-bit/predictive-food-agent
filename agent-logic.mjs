@@ -1,6 +1,7 @@
 export function intentOf(text){
  const budget=text.match(/(?:預算|不超過|上限)\s*(\d{2,4})/)||text.match(/(\d{2,4})\s*元/);
  const categories=[
+  ["甜點",/甜點|甜品|蛋糕|泡芙|布丁|冰淇淋|冰品|甜甜圈|鬆餅|馬卡龍|dessert/i],
   ["咖哩",/咖哩|咖喱|咖哩飯|咖哩麵/],
   ["飲料",/口渴|好渴|想喝|喝水|紅茶|綠茶|拿鐵|咖啡|奶茶|飲料|波霸|茶飲/],
   ["早餐",/早餐|蛋餅|飯糰|吐司/],
@@ -10,17 +11,22 @@ export function intentOf(text){
  ];
  const category=categories.find(([,re])=>re.test(text))?.[0]||"";
  const brand=["麥當勞","摩斯漢堡","星巴克","清心福全","五十嵐","迷客夏","可不可","得正","龜記","八方雲集","爭鮮"].find(b=>text.includes(b))||"";
- return {category,brand,budget:budget?Number(budget[1]):null};
+ const result={category,brand,budget:budget?Number(budget[1]):null};
+ if(!category&&!brand){
+  const match=text.trim().match(/^(?:我)?(?:現在)?(?:想吃|想喝|想找|幫我找|找)([\p{L}\p{N}]{2,20})(?:[，,。！!]|$)/u);
+  if(match&&!/^(東西|什麼|甚麼|點東西|附近餐點|飯)$/.test(match[1]))result.query=match[1];
+ }
+ return result;
 }
-const categoryTerms={"咖哩":["咖哩","咖喱","印度料理","日式咖哩","curry"],"飲料":["飲料","茶","咖啡","甜品","果汁","手搖"],"早餐":["早餐","早午餐","漢堡","三明治"],"火鍋":["火鍋","鍋物"],"麵":["麵","中式","日式","拉麵"],"飯":["飯","便當","中式","日式"]};
+const categoryTerms={"甜點":["甜點","甜品","蛋糕","烘焙","冰品","冰淇淋","dessert","bakery"],"咖哩":["咖哩","咖喱","印度料理","日式咖哩","curry"],"飲料":["飲料","茶","咖啡","甜品","果汁","手搖"],"早餐":["早餐","早午餐","漢堡","三明治"],"火鍋":["火鍋","鍋物"],"麵":["麵","中式","日式","拉麵"],"飯":["飯","便當","中式","日式"]};
 export function rankNearby(shops,intent,budget=200,records=[],preferences={}){
- const terms=categoryTerms[intent.category]||[];
+ const terms=intent.query?[intent.query]:(categoryTerms[intent.category]||[]);
  const excluded=[...(preferences.hard||[]),...(preferences.disliked||[])].filter(Boolean);
  const liked=(preferences.liked||[]).filter(Boolean);
  return shops.filter(s=>s.isDeliveryAvailable&&!s.isTemporaryClosed)
  .filter(s=>!intent.brand||s.name.includes(intent.brand))
  .filter(s=>!excluded.some(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)))
- .filter(s=>!terms.length||terms.some(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)))
+ .filter(s=>!terms.length||terms.some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase())))
  .filter(s=>s.minOrderAmount==null||s.minOrderAmount+(s.deliveryFee||0)<=budget)
  .map(s=>({shop:s,score:liked.filter(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*2+(s.rating??0)*2-(s.distanceKm??10)*1.5-(s.deliveryFee??30)/25 + records.filter(r=>r.shop===s.name&&r.feedback).reduce((n,r)=>n+(r.feedback.rating<=2?-3:1),0)}))
  .sort((a,b)=>b.score-a.score).slice(0,3).map(x=>x.shop);

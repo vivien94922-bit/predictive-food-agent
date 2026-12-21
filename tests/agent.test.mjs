@@ -106,3 +106,21 @@ test("time picker offers half-hour choices and preserves saved times",()=>{
  assert.ok(options.includes("08:00"));
  assert.equal(mealTimeOptions("12:00").length,48);
 });
+
+test("dessert requests rank dessert shops by distance and rating",()=>{
+ const shops=[
+  {name:"甜點屋",cuisines:["甜點"],isDeliveryAvailable:true,distanceKm:0.6,rating:4.8},
+  {name:"蛋糕店",cuisines:["烘焙"],isDeliveryAvailable:true,distanceKm:1.2,rating:4.5},
+  {name:"火鍋店",cuisines:["火鍋"],isDeliveryAvailable:true,distanceKm:0.1,rating:5}
+ ];
+ const intent=intentOf("想吃甜點");
+ assert.equal(intent.category,"甜點");
+ assert.deepEqual(rankNearby(shops,intent).map(s=>s.name),["甜點屋","蛋糕店"]);
+});
+test("unlisted food requests search the actual shop names and cuisines",()=>{
+ const intent=intentOf("想吃鹽酥雞");
+ assert.equal(intent.query,"鹽酥雞");
+ const shops=[{name:"鹽酥雞攤",cuisines:[],isDeliveryAvailable:true},{name:"披薩店",cuisines:[],isDeliveryAvailable:true}];
+ assert.deepEqual(rankNearby(shops,intent).map(s=>s.name),["鹽酥雞攤"]);
+ assert.equal(intentOf("想吃什麼").query,undefined);
+});

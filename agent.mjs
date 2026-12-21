@@ -124,23 +124,23 @@ async function search(text){
  let intent=intentOf(text);
  const general=/^(推薦|找餐點|想吃什麼|想吃甚麼|吃什麼|吃甚麼|幫我找附近餐點|今天吃什麼|想吃飯|晚餐|午餐|正常用餐時間)[？?。！!\s]*$/.test(text.trim());
  if(general){intent={category:"",brand:"",budget:intent.budget};}
- if(!general&&!intent.category&&!intent.brand){
+ if(!general&&!intent.category&&!intent.brand&&!intent.query){
   try{const r=await fetch("/api/interpret",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})});
-   if(r.ok){const v=await r.json();if(v.model==="remote")intent=intentOf(v.query);}}catch{}
+   if(r.ok){const v=await r.json();if(v.model==="remote"&&v.query){const parsed=intentOf("想吃"+v.query);intent=parsed;}}}catch{}
  }
  if(text==="幫我找附近餐點")intent.category="";
- if(!general&&!intent.category&&!intent.brand&&text!=="幫我找附近餐點"){say("我還不確定你想吃什麼。可以說「想喝紅茶」或「找午餐便當」。");choices([["找午餐",()=>send("想吃午餐")],["找飲料",()=>send("想喝飲料")]]);return;}
+ if(!general&&!intent.category&&!intent.brand&&!intent.query&&text!=="幫我找附近餐點"){say("我還不確定你想吃什麼。可以說「想喝紅茶」或「找午餐便當」。");choices([["找午餐",()=>send("想吃午餐")],["找飲料",()=>send("想喝飲料")]]);return;}
  lastIntent=intent;
  if(!coords){say("請先完成定位，我才能查附近店家。");manual();return;}
  try{
   const r=await fetch("/api/shops?"+new URLSearchParams(coords));if(!r.ok)throw Error();
   const data=await r.json();lastShops=rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,prefs);
-  if(!lastShops.length){say("目前沒有符合條件的店家。你可以調整預算或指定其他同類店家。");return;}
+  if(!lastShops.length){say("附近目前沒有查到符合「"+(intent.query||intent.category||intent.brand||"需求")+"」的營業店家。可以換個品項或調整預算再試。");return;}
   say((general?"依距離、評價與已知偏好推薦前三名。": "附近較符合需求的店家如下。")+"品項、成分與完整價格仍需確認。");
   const recent=prefs.records.find(r=>r.feedback);if(recent?.feedback.detail?.includes("甜"))say("上次回饋提到甜度，本次可優先選無糖或低糖。");
   lastShops.forEach((s,i)=>{
    const el=document.createElement("article");el.className="option";const title=document.createElement("strong");title.textContent=["① ","② ","③ "][i]+s.name;el.append(title);
-   const info=document.createElement("p");info.textContent=[s.distanceKm==null?"距離未知":s.distanceKm+" km",s.rating==null?"評分未知":"評分 "+s.rating,s.deliveryFee==null?"外送費未知":"外送費 NT$ "+s.deliveryFee].join(" · ");el.append(info);
+   const info=document.createElement("p");info.textContent=[...(s.cuisines||[]).slice(0,2),s.distanceKm==null?"距離未知":s.distanceKm+" km",s.rating==null?"評分未知":"評分 "+s.rating,s.deliveryFee==null?"外送費未知":"外送費 NT$ "+s.deliveryFee].join(" · ");el.append(info);
    if(prefs.hard.length){const warn=document.createElement("p");warn.textContent="成分未驗證，請先確認過敏原與禁忌。";el.append(warn);}
    button("選這家",()=>{if(prefs.hard.length&&!window.confirm("請先確認店家餐點不含你的禁忌與過敏原。已確認？"))return;selected=s;say("選擇了 "+s.name+"。請填入已確認的品項與價格。");draft();},el);thread.append(el);
   });thread.scrollTop=thread.scrollHeight;
