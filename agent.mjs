@@ -3,17 +3,19 @@ import {menuSearchSuggestions} from "./agent-logic.mjs";
 import {verifiedShopChoices} from "./agent-logic.mjs";
 import {platformShopLink} from "./agent-logic.mjs";
 import {publicReferenceChoices} from "./agent-logic.mjs";
+import {buildMuseHandoff} from "./src/handoff.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,records:[],closed:{}};
 let coords=null,weather="天氣取得中",lastIntent={},lastShops=[],selected=null,lastCheck=0,home=false,place="",providerStatus="",shopCache=null,currentAddress="";
 prefs.liked ||= [];prefs.disliked ||= [];prefs.closed ||= {};prefs.events ||= [];prefs.seen ||= {};
 const save=()=>localStorage.setItem("pfa-agent",JSON.stringify(prefs));
+const conversationLog=[];
 if(prefs.times?.length===4){prefs.times.push("15:00");save();}
 if(prefs.times?.[0]==="08:00"&&!prefs.breakfastScheduleUpdated){
  prefs.times[0]="08:30";prefs.breakfastScheduleUpdated=true;save();
 }
-function say(text,mine=false){const el=document.createElement("div");el.className="bubble"+(mine?" mine":"");el.textContent=text;thread.append(el);thread.scrollTop=thread.scrollHeight;}
+function say(text,mine=false){conversationLog.push({text,mine});const el=document.createElement("div");el.className="bubble"+(mine?" mine":"");el.textContent=text;thread.append(el);thread.scrollTop=thread.scrollHeight;}
 function button(label,fn,parent=quick){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;parent.append(b);return b;}
 function choices(items){quick.replaceChildren();for(const [label,fn] of items)button(label,fn);}
 function updateContext(){
@@ -219,7 +221,7 @@ async function draft(){
  if(!options.length){
   say("寶寶，我先幫你找這家店的公開菜單參考。外送供應與價格需要在平台確認。");
   showPublicReferences(shop);
-  choices([["開啟外送平台",()=>window.open(platformShopLink(shop),"_blank","noopener,noreferrer")],["重新查詢",draft]]);
+  choices([["交給 Muse",()=>museHandoff(shop)],["開啟外送平台",()=>window.open(platformShopLink(shop),"_blank","noopener,noreferrer")],["重新查詢",draft]]);
   return;
  }
  dialog("選擇餐點 · "+shop.name,[
@@ -244,6 +246,25 @@ async function draft(){
    say("已確認需求，尚未送單。請到平台核對最終總價並完成訂購。");
    choices([["開啟外送平台",()=>window.open(shop.channel==="Uber Eats"?"https://www.ubereats.com/tw":"https://www.foodpanda.com.tw/","_blank","noopener,noreferrer")],["重新選餐",draft]]);
   }],["重新選餐",draft]]);
+ });
+}
+function museHandoff(shop){
+ let editor;
+ const address=currentAddress+(prefs.deliveryFloorAddress===currentAddress&&prefs.deliveryFloor?" "+prefs.deliveryFloor:"");
+ const content=buildMuseHandoff({shop,conversation:conversationLog,address,budget:prefs.budget,
+  restrictions:[...(prefs.hard||[]),...(prefs.disliked||[])]});
+ dialog("確認交接給 Muse",[],async()=>{
+  if(!editor.value.trim())throw Error("請填寫交接內容。");
+  try{await navigator.clipboard.writeText(editor.value);}catch{
+   editor.focus();editor.select();throw Error("無法自動複製，請手動複製下方內容。");
+  }
+  say("交接內容已複製，尚未送到 Muse，也尚未下單。請貼到 Muse 對話。");
+  const a=document.createElement("a");a.href="https://muse.ai/";a.target="_blank";a.rel="noopener noreferrer";
+  a.textContent="開啟 Muse 網站";thread.append(a);
+ },(controls,form)=>{
+  const p=document.createElement("p");p.textContent="確認後複製交接內容。請先檢查地址與對話中的個人資料。";
+  editor=document.createElement("textarea");editor.rows=12;editor.value=content;editor.style.width="100%";
+  form.append(p,editor);
  });
 }
 function showPublicReferences(shop){

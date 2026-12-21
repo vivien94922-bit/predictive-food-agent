@@ -29,6 +29,7 @@ export async function interpret(text, key=process.env.OPENAI_API_KEY) {
   }catch{return {...fallback,model:"local"};}
 }
 const files=new Map([["/","index.html"],["/styles.css","styles.css"],["/chat.js","chat.js"],["/request.mjs","request.mjs"],["/agent.mjs","agent.mjs"],["/agent-logic.mjs","agent-logic.mjs"]]);
+files.set("/src/handoff.mjs","src/handoff.mjs");
 export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={}) {
   const orders=createOrderService();
   return createServer(async(req,res)=>{
