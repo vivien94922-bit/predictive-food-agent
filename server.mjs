@@ -19,7 +19,7 @@ export async function interpret(text, key=process.env.OPENAI_API_KEY) {
     const res=await fetch("https://api.openai.com/v1/chat/completions",{
       method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
       body:JSON.stringify({model:process.env.OPENAI_MODEL||"gpt-4o-mini",response_format:{type:"json_object"},messages:[
-        {role:"system",content:"Extract food or restaurant search keyword from Traditional Chinese request. Return JSON {query:string,budget:number|null}. For general meals use empty query. Never invent data."},
+        {role:"system",content:"理解繁體中文飲食對話與口語。很渴、口渴、嘴巴好乾表示想找飲料；肚子餓表示一般正餐。擷取明確餐點或品牌，優先保留指定品項。回傳 JSON {query:string,budget:number|null}。一般正餐用空 query。非飲食問題用空 query。不可編造店家價格。"},
         {role:"user",content:text}]}),signal:AbortSignal.timeout(15000)});
     if(!res.ok)throw Error();
     const obj=JSON.parse((await res.json()).choices[0].message.content);

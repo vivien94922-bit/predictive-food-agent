@@ -132,9 +132,19 @@ async function search(text){
  let intent=intentOf(text);
  const general=/^(推薦|找餐點|想吃什麼|想吃甚麼|吃什麼|吃甚麼|幫我找附近餐點|今天吃什麼|想吃飯|晚餐|午餐|正常用餐時間)[？?。！!\s]*$/.test(text.trim());
  if(general){intent={category:"",brand:"",budget:intent.budget};}
- if(!general&&!intent.category&&!intent.brand&&!intent.query){
-  try{const r=await fetch("/api/interpret",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})});
-   if(r.ok){const v=await r.json();if(v.model==="remote"&&v.query){const parsed=intentOf("想吃"+v.query);intent=parsed;}}}catch{}
+ let resolvedText=text;
+ if(!general){
+  try{
+   const r=await fetch("/api/interpret",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})});
+   if(r.ok){
+    const v=await r.json();
+    if(v.model==="remote"&&v.query&&!intent.category&&!intent.brand&&!intent.query){
+     const parsed=intentOf("想吃"+v.query);
+     intent={...parsed,query:parsed.query||(!parsed.category&&!parsed.brand?v.query:""),budget:intent.budget||v.budget};
+     resolvedText=text+" "+v.query;
+    }
+   }
+  }catch{/* Continue with local intent rules. */}
  }
  if(text==="幫我找附近餐點")intent.category="";
  if(!general&&!intent.category&&!intent.brand&&!intent.query&&/^[\p{L}\p{N}]{2,20}$/u.test(text.trim())&&!/你好|謝謝|不知道|哈{2,}/.test(text)){intent.query=text.trim();}
@@ -142,8 +152,8 @@ async function search(text){
  lastIntent=intent;renderFoodChoices(intent);
  if(!coords){say("請先完成定位，我才能查附近店家。");manual();return;}
  try{
- const menuQuery=general?"":(/口渴|好渴/.test(text)?"飲料":text.replace(/我要吃|我想吃|想吃|想喝|幫我訂|幫我找|我要|想找|搜尋|推薦|預算\s*\d+\s*元?/g," ").replace(/[，。！？,]/g," ").trim()).replace(/麥當勞|摩斯漢堡|星巴克/g," $& ");
- const menu=await searchMenu(menuQuery,general,text);
+ const menuQuery=general?"":(/口渴|好渴|很渴|有點渴|超渴|渴了|嘴巴好乾|喉嚨好乾/.test(text)?"飲料":text.replace(/我要吃|我想吃|想吃|想喝|幫我訂|幫我找|我要|想找|搜尋|推薦|預算\s*\d+\s*元?/g," ").replace(/[，。！？,]/g," ").trim()).replace(/麥當勞|摩斯漢堡|星巴克/g," $& ");
+ const menu=await searchMenu(menuQuery,general,resolvedText);
  if(menu==="shown")return;
   const data=await loadShops(coords);if(data.sources?.uberEats==="not_configured")say("Uber Eats 尚未設定授權資料來源。");else if(data.sources?.uberEats==="unavailable")say("Uber Eats 資料暫時無法取得。");if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");lastShops=rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,prefs);
   if(!lastShops.length){say("附近目前沒有查到符合「"+(intent.query||intent.category||intent.brand||"需求")+"」的營業店家。可以換個品項或調整預算再試。");return;}

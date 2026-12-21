@@ -11,6 +11,12 @@ test("解析限制並保留多輪預算",()=>{
  assert.ok(first.hard.includes("花生"));
  assert.equal(parseIntent("預算 150 元",first).budget,150);
 });
+test("口語口渴需求導向飲料，明確飲品優先",()=>{
+ for(const text of ["他很渴","我有點渴","嘴巴好乾","喉嚨好乾"]){
+  assert.equal(parseIntent(text).category,"飲料");
+ }
+ assert.equal(parseIntent("我很渴，想喝紅茶").query,"紅茶");
+});
 test("代理過濾禁忌並只建立待確認草稿",async()=>{
  const item={name:"咖哩飯",shop:"測試店",shopCode:"test",channel:"foodpanda",price:120,available:true};
  const result=await runAgent({text:"想吃咖哩，預算 200 元",search:async()=>[item],
