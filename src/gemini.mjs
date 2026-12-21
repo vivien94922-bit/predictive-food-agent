@@ -22,6 +22,17 @@ export async function interpretGemini(text,options={}){
  if(typeof obj.query!=="string"||!(obj.budget==null||Number.isFinite(obj.budget)&&obj.budget>0))throw Error("Gemini 回應格式錯誤");
  return {query:obj.query.slice(0,80),budget:obj.budget??null,model:"gemini"};
 }
+export async function chatGemini(text,history=[],options={}){
+ const result=await geminiContent("你是飯糰助理，用繁體中文親切簡短對話。理解口語與前文。"+
+  "回傳 JSON {reply:string,kind:'food'|'chat'|'clarify',query:string}。"+
+  "food 時 query 填具體搜尋品項或類別，保留品牌與明確需求。"+
+  "不編造店家、價格或訂單結果，不自行確認下單。無法理解時詢問。\n"+
+  JSON.stringify({history,text}),options);
+ const obj=JSON.parse(result.text);
+ if(!["food","chat","clarify"].includes(obj.kind)||typeof obj.reply!=="string"||typeof obj.query!=="string")
+  throw Error("Gemini 回應格式錯誤");
+ return {kind:obj.kind,reply:obj.reply.slice(0,160),query:obj.query.slice(0,80)};
+}
 
 export async function geminiPublicMenu(shop,options={}){
  const result=await geminiContent("搜尋台灣店家「"+shop+"」公開菜單。只列可找到來源的品項與新台幣參考價。"+

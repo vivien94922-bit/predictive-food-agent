@@ -2,7 +2,7 @@ import {searchMenus} from "./menu-service.mjs";
 import {runAgent} from "./src/agent.mjs";
 import {lookupPublicMenu} from "./src/public-menu.mjs";
 import {formatManualAddress,normalizeAddressResults} from "./src/address.mjs";
-import {interpretGemini,geminiContent} from "./src/gemini.mjs";
+import {interpretGemini,geminiContent,chatGemini} from "./src/gemini.mjs";
 import {createOrderService} from "./order-service.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
@@ -40,6 +40,17 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="POST"&&url.pathname==="/api/chat"){
+        try{
+          let body="";for await(const chunk of req){body+=chunk;if(body.length>8000)return send(413,{status:"invalid"});}
+          const {text,history}=JSON.parse(body);
+          if(typeof text!=="string"||!text.trim()||text.length>1000)return send(400,{status:"invalid"});
+          if(!process.env.GEMINI_API_KEY)return send(200,{status:"not_configured"});
+          const recent=Array.isArray(history)?history.slice(-6).filter(x=>x&&typeof x.text==="string")
+           .map(x=>({role:x.role==="assistant"?"assistant":"user",text:x.text.slice(0,500)})):[];
+          return send(200,{status:"gemini",...await chatGemini(text,recent)});
+        }catch{return send(200,{status:"unavailable"});}
+      }
       if(req.method==="POST"&&url.pathname==="/api/order/companion"){
         try{
           let body="";for await(const chunk of req){body+=chunk;if(body.length>500)return send(413,{reply:null});}

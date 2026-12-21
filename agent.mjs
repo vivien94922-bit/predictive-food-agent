@@ -10,6 +10,9 @@ const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,records:[],closed:{}};
 let coords=null,weather="天氣取得中",lastIntent={},lastShops=[],selected=null,lastCheck=0,home=false,place="",providerStatus="",shopCache=null,currentAddress="";
 let demoOrder=null,demoTimer=null;
+const aiHistory=[];
+const aiStatus=document.createElement("small");aiStatus.setAttribute("role","status");
+aiStatus.textContent="Gemini 待連線";document.querySelector("#compose").before(aiStatus);
 prefs.liked ||= [];prefs.disliked ||= [];prefs.closed ||= {};prefs.events ||= [];prefs.seen ||= {};
 const conversationLog=[];
 const save=()=>localStorage.setItem("pfa-agent",JSON.stringify(prefs));
@@ -159,17 +162,22 @@ function settings(){
  d.onclose=()=>d.remove();document.body.append(d);d.showModal();
 }
 document.querySelector("#settings").onclick=settings;
-async function search(text){
+async function search(text,aiQuery){
  let intent=intentOf(text);
  const general=/^(推薦|找餐點|想吃什麼|想吃甚麼|吃什麼|吃甚麼|幫我找附近餐點|今天吃什麼|想吃飯|晚餐|午餐|正常用餐時間)[？?。！!\s]*$/.test(text.trim());
  if(general){intent={category:"",brand:"",budget:intent.budget};}
  let resolvedText=text;
- if(!general){
+ if(aiQuery&& !intent.category&&!intent.brand&&!intent.query){
+  const parsed=intentOf("想吃"+aiQuery);
+  intent={...parsed,query:parsed.query||(!parsed.category&&!parsed.brand?aiQuery:""),budget:intent.budget};
+  resolvedText=text+" "+aiQuery;
+ }
+ if(!general&&aiQuery===undefined){
   try{
    const r=await fetch("/api/interpret",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})});
    if(r.ok){
     const v=await r.json();
-    if(v.model==="remote"&&v.query&&!intent.category&&!intent.brand&&!intent.query){
+    if(["remote","gemini"].includes(v.model)&&v.query&&!intent.category&&!intent.brand&&!intent.query){
      const parsed=intentOf("想吃"+v.query);
      intent={...parsed,query:parsed.query||(!parsed.category&&!parsed.brand?v.query:""),budget:intent.budget||v.budget};
      resolvedText=text+" "+v.query;
@@ -437,6 +445,20 @@ async function send(text){say(text,true);if(handleDemoMessage(text))return;if(/�
  if(/不要了|拒絕/.test(text)){say("好的，先不找餐。未確認用餐前仍會依設定提醒。");return;}
  if(/確認|下單/.test(text)&&selected)return draft();
  if(/^[123一二三]$/.test(text.trim())&&lastShops.length){const i={"1":0,"2":1,"3":2,"一":0,"二":1,"三":2}[text.trim()];if(lastShops[i]){selected=lastShops[i];return draft();}}
+ try{
+  const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({text,history:aiHistory.slice(-6)})});
+  const result=await response.json();
+  if(result.status==="gemini"){
+   aiStatus.textContent="Gemini 已連線";
+   aiHistory.push({role:"user",text},{role:"assistant",text:result.reply});
+   if(aiHistory.length>12)aiHistory.splice(0,aiHistory.length-12);
+   say("Gemini · "+result.reply);
+   if(result.kind!=="food")return;
+   return await search(result.query?text:"推薦",result.query||"");
+  }
+  aiStatus.textContent=result.status==="not_configured"?"Gemini 尚未設定金鑰，使用本機規則":"Gemini 暫時無法使用，使用本機規則";
+ }catch{aiStatus.textContent="Gemini 連線失敗，使用本機規則";}
  await search(text);
 }
 document.querySelector("#compose").onsubmit=e=>{e.preventDefault();const t=input.value.trim();if(t){input.value="";send(t);}};

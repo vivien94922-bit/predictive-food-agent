@@ -1,6 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {interpretGemini,geminiPublicMenu} from "../src/gemini.mjs";
+import {interpretGemini,geminiPublicMenu,chatGemini} from "../src/gemini.mjs";
+
+test("Gemini 對話使用前文並回傳搜尋意圖",async()=>{
+ let prompt="";
+ const result=await chatGemini("想喝無糖的",[{role:"user",text:"我很渴"}],{
+  key:"test",request:async(url,options)=>{
+   prompt=JSON.parse(options.body).contents[0].parts[0].text;
+   return {ok:true,json:async()=>({candidates:[{content:{parts:[{text:JSON.stringify({
+    kind:"food",reply:"幫你找無糖飲料。",query:"無糖飲料"
+   })}]}}]})};
+  }
+ });
+ assert.match(prompt,/我很渴/);
+ assert.equal(result.kind,"food");
+ assert.equal(result.query,"無糖飲料");
+});
 
 test("Gemini 解析飲食需求",async()=>{
  const result=await interpretGemini("我很渴",{key:"test",request:async()=>({
