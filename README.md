@@ -89,3 +89,7 @@ order-service.mjs 提供 quote、submit、status。報價有效 5 分鐘，送�
 正式菜單需要團隊取得授權後設定 MENU_GATEWAY_URL（HTTPS）及選用 MENU_GATEWAY_TOKEN。此網址是團隊提供的資料閘道，接收 lat、lon、query、popular 查詢參數，回傳 items 與 fetchedAt。品項欄位包括 name、shop、shopCode、channel（foodpanda 或 Uber Eats）、price、available、distanceKm、tags、ingredients、allergens、orderCount、period、metricSource。缺少銷量、統計期間或來源的品項不列入熱門排行。排行按通路及相同統計口徑分組，避免跨平台銷量直接比較。
 
 price 為品項價格，完整配送費用仍須在訂餐報價階段確認。未知成分須由使用者確認。設定閘道之前不會產生真實品項或虛構熱門銷量。
+
+## 正式訂餐地址
+
+訂餐視窗從目前定位的反向地理查詢結果帶入地址。定位無法辨識樓層，請補填樓層／房號；可勾選僅在本機記住該地址的樓層。地址應在送出前核對。正式下單需要已核准的平台授權閘道與菜單來源。介面不提供模擬訂購。測試服務的模擬模式預設關閉，僅測試時透過 ENABLE_ORDER_SIMULATION=1 啟用。

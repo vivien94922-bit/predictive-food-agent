@@ -138,3 +138,8 @@ export function simulationMenuOptions(shopName,selectedItem=""){
  ["招牌餐點","小份餐點","飲品"];
  return [...new Set([selectedItem,...examples].filter(Boolean))];
 }
+
+export function formatDeliveryAddress(address,floor=""){
+ const base=String(address||"").trim(),detail=String(floor||"").trim();
+ return [base,detail&&!base.includes(detail)?detail:""].filter(Boolean).join(" ");
+}

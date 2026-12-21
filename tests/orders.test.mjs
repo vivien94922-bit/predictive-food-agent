@@ -4,7 +4,7 @@ import {createOrderService} from "../order-service.mjs";
 const input={channel:"foodpanda",shopCode:"test",shop:"測試店",item:"小薯",quantity:1,address:"測試地址",payment:"現金",mode:"simulation"};
 test("simulation requires confirmation and progresses without platform calls",async()=>{
  let now=1000;
- const service=createOrderService({config:{},clock:()=>now,request:()=>{throw Error("unexpected network");}});
+ const service=createOrderService({config:{ENABLE_ORDER_SIMULATION:"1"},clock:()=>now,request:()=>{throw Error("unexpected network");}});
  const q=await service.quote(input);
  await assert.rejects(service.submit(q.id,false),/確認/);
  const order=await service.submit(q.id,true);
@@ -19,7 +19,7 @@ test("live orders require an explicitly configured channel",async()=>{
  await assert.rejects(service.quote({...input,quantity:0}),/確認/);
 });
 test("expired quotes cannot be submitted",async()=>{
- let now=1000;const service=createOrderService({config:{},clock:()=>now});
+ let now=1000;const service=createOrderService({config:{ENABLE_ORDER_SIMULATION:"1"},clock:()=>now});
  const q=await service.quote(input);now+=300001;
  await assert.rejects(service.submit(q.id,true),/過期/);
 });
@@ -32,4 +32,10 @@ test("authorized gateway receives confirmed quote and idempotency key",async()=>
  assert.equal(order.externalId,"o1");
  assert.equal(calls[1].body.quoteId,"q1");
  assert.equal(calls[1].body.idempotencyKey,q.id);
+});
+
+
+test("simulation is disabled by default",async()=>{
+ const service=createOrderService({config:{}});
+ await assert.rejects(service.quote(input),/未開啟模擬/);
 });

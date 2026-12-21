@@ -137,3 +137,10 @@ test("simulated order picker uses shop context and preserves selected item",()=>
  assert.deepEqual(simulationMenuOptions("貓芭芭甘草芭樂"),["甘草芭樂","切片芭樂","綜合水果"]);
  assert.equal(simulationMenuOptions("麥當勞","小薯").filter(x=>x==="小薯").length,1);
 });
+
+import {formatDeliveryAddress} from "../agent-logic.mjs";
+test("delivery address includes optional floor without duplication",()=>{
+ assert.equal(formatDeliveryAddress("中原路 10 號","3樓"),"中原路 10 號 3樓");
+ assert.equal(formatDeliveryAddress("中原路 10 號 3樓","3樓"),"中原路 10 號 3樓");
+ assert.equal(formatDeliveryAddress("中原路 10 號"),"中原路 10 號");
+});

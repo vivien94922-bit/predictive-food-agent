@@ -15,6 +15,7 @@ export function createOrderService({config=process.env,request=fetch,clock=Date.
  async function quote(input){
   const {channel,shopCode,shop,item,quantity,address,payment,mode}=input;
   if(!["foodpanda","Uber Eats"].includes(channel)||![shopCode,shop,item,address,payment].every(x=>typeof x==="string"&&x.trim())||!Number.isInteger(quantity)||quantity<1||quantity>20)throw Error("請確認品項、數量、地址及付款方式");
+  if(mode==="simulation"&&config.ENABLE_ORDER_SIMULATION!=="1")throw Error("目前未開啟模擬訂單");
   if(!["simulation","live"].includes(mode)||mode==="live"&&!enabled(channel))throw Error("此通路尚未取得正式下單授權");
   const details={channel,shopCode,shop,item,quantity,address,payment,mode};
   let total,externalQuoteId=null,expiresAt=clock()+300000;
@@ -60,3 +61,4 @@ export function createOrderService({config=process.env,request=fetch,clock=Date.
  }
  return {quote,submit,status,capabilities:()=>({foodpanda:enabled("foodpanda"),"Uber Eats":enabled("Uber Eats")})};
 }
+
