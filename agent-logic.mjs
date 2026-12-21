@@ -112,6 +112,9 @@ export function mealGreeting(now,alreadyAte=false,quiet=false){
  const greeting=hour<6?"凌晨好":hour<12?"早安":hour<18?"下午好":"晚上好";
  return "寶寶"+greeting+"，"+(alreadyAte||quiet?"今天過得好嗎？":"想吃些甚麼嗎？");
 }
+export function greetingChoices(){
+ return [{label:"要",action:"recommend"},{label:"不要",action:"decline"}];
+}
 
 export function validateSettings(budget,times){
  if(!Number.isFinite(Number(budget))||Number(budget)<=0||!Number.isInteger(Number(budget)))return "預算請輸入大於 0 的整數。";

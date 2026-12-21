@@ -1,4 +1,4 @@
-import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,validateSettings,mealTimeOptions,foodChoiceOptions,simulationMenuOptions,formatDeliveryAddress} from "./agent-logic.mjs";
+import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,greetingChoices,validateSettings,mealTimeOptions,foodChoiceOptions,simulationMenuOptions,formatDeliveryAddress} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,records:[],closed:{}};
@@ -259,7 +259,15 @@ const greetingNow=new Date();
 const greetingTime=String(greetingNow.getHours()).padStart(2,"0")+":"+String(greetingNow.getMinutes()).padStart(2,"0");
 say(mealGreeting(greetingNow,Boolean(prefs.closed[mealWindow(greetingNow,prefs.times)?.key]),!prefs.active));
 
-choices([["推薦前三名",()=>send("推薦")],["飲食設定",settings],["行事曆／住家",contextSettings],["訂餐請求",history]]);
+const greetingActions={
+ recommend:()=>send("推薦"),
+ decline:()=>{say("好的寶寶，先休息一下，有想吃的再跟我說喔。");choices([["推薦前三名",()=>send("推薦")],["飲食設定",settings],["行事曆／住家",contextSettings],["訂餐請求",history]]);}
+};
+if(prefs.active&&!prefs.closed[mealWindow(greetingNow,prefs.times)?.key]){
+ choices(greetingChoices().map(({label,action})=>[label,greetingActions[action]]));
+}else{
+ choices([["推薦前三名",()=>send("推薦")],["飲食設定",settings],["行事曆／住家",contextSettings],["訂餐請求",history]]);
+}
 if(!prefs.setupComplete&&!new URLSearchParams(location.search).has("quote")){settings();}
 if(new URLSearchParams(location.search).has("quote")){openQuoteReview();}else{
  locate();check();

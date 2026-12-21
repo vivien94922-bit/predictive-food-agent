@@ -152,3 +152,10 @@ test("一般品項提供多種料理與飲料搜尋選項",()=>{
  for(const name of ["水餃","豆花","珍珠奶茶","咖哩飯","小薯"])
   assert.ok(options.some(x=>x.label===name&&x.query===name));
 });
+
+test("開場提供要與不要兩個選項",async()=>{
+ const {greetingChoices}=await import("../agent-logic.mjs");
+ assert.deepEqual(greetingChoices(),[
+  {label:"要",action:"recommend"},{label:"不要",action:"decline"}
+ ]);
+});
