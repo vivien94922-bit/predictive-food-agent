@@ -156,6 +156,15 @@ export function menuSearchSuggestions(shopName){
  if(/飯|便當/.test(shopName))return ["雞肉飯","排骨便當","咖哩飯"];
  return ["招牌餐點","小份餐點"];
 }
+export function verifiedShopChoices(items,shop){
+ const valid=(Array.isArray(items)?items:[]).filter(i=>i&&i.shopCode===shop.code&&i.channel===shop.channel&&
+  i.available===true&&typeof i.name==="string"&&i.name.trim()&&Number.isFinite(i.price)&&i.price>0);
+ const unique=[...new Map(valid.map(i=>[i.name,i])).values()];
+ const comparable=unique.length>0&&unique.every(i=>Number.isFinite(i.orderCount)&&i.orderCount>=0&&
+  i.period&&i.metricSource&&i.period===unique[0].period&&i.metricSource===unique[0].metricSource);
+ return {items:unique.sort((a,b)=>comparable?b.orderCount-a.orderCount:a.price-b.price).slice(0,3),
+  basis:comparable?"平台銷量":"品項價格由低至高"};
+}
 
 export function formatDeliveryAddress(address,floor=""){
  const base=String(address||"").trim(),detail=String(floor||"").trim();

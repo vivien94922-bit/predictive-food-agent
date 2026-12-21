@@ -1,5 +1,6 @@
 import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,greetingChoices,validateSettings,mealTimeOptions,foodChoiceOptions,simulationMenuOptions,formatDeliveryAddress} from "./agent-logic.mjs";
 import {menuSearchSuggestions} from "./agent-logic.mjs";
+import {verifiedShopChoices} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,records:[],closed:{}};
@@ -177,21 +178,25 @@ async function draft(){
  let capabilities={};
  try{capabilities=await (await fetch("/api/orders/capabilities")).json();}catch{}
  const live=capabilities[shop.channel]===true;
- let options=[];
- if(shop.itemName&&Number.isFinite(shop.itemPrice))options=[{name:shop.itemName,price:shop.itemPrice}];
- else if(coords){
+ let options=[],basis="";
+ if(coords){
   try{
    const result=await postOrder("/api/menu/search",{...coords,query:shop.name,popular:false,budget:prefs.budget,hard:prefs.hard,disliked:prefs.disliked});
-   options=result.items.filter(i=>i.shopCode===shop.code&&i.channel===shop.channel);
+   const ranked=verifiedShopChoices(result.items,shop);
+   options=ranked.items;basis=ranked.basis;
+   const requested=result.items.find(i=>i.shopCode===shop.code&&i.channel===shop.channel&&i.name===shop.itemName&&i.available===true);
+   if(requested&&Number.isFinite(requested.price)&&requested.price>0){options=[requested,...options.filter(i=>i.name!==requested.name)].slice(0,3);}
   }catch{}
  }
  const labels=options.map(i=>i.name+" · NT$ "+i.price);
  const floor=prefs.deliveryFloorAddress===currentAddress?(prefs.deliveryFloor||""):"";
- if(!options.length)say("寶寶，這家店的即時菜單目前無法取得。你可以填入平台上確認的品項與價格，先整理訂餐需求。");
+ if(!options.length){
+  say("寶寶，目前無法驗證這家店在外送平台販售的品項與價格，暫時無法推薦。");
+  choices([["開啟外送平台",()=>window.open(shop.channel==="Uber Eats"?"https://www.ubereats.com/tw":"https://www.foodpanda.com.tw/","_blank","noopener,noreferrer")],["重新查詢",draft]]);
+  return;
+ }
  dialog("選擇餐點 · "+shop.name,[
-  ...(options.length?
-   [["item","選擇平台品項與價格","","select",["",...new Set(labels)]]]:
-   [["item","平台上確認的品項（建議僅供搜尋參考）",shop.itemName||"","text",menuSearchSuggestions(shop.name)],["price","平台顯示的品項價格 NT$","","number"]]),
+  ["item","平台可售推薦品項（"+basis+"）","","select",["",...new Set(labels)]],
   ["quantity","數量 1–20","1","number"],
   ["payment","付款方式","","select",["","現金","信用卡"]],
   ["address","本次外送地址（已帶入定位，可修改）",currentAddress],
@@ -212,7 +217,7 @@ async function draft(){
    say("已確認需求，尚未送單。請到平台核對最終總價並完成訂購。");
    choices([["開啟外送平台",()=>window.open(shop.channel==="Uber Eats"?"https://www.ubereats.com/tw":"https://www.foodpanda.com.tw/","_blank","noopener,noreferrer")],["重新選餐",draft]]);
   }],["重新選餐",draft]]);
- },!options.length?(controls,form)=>publicMenuLookup(shop.name,controls,form):null);
+ });
 }
 function publicMenuLookup(shop,controls,form){
  const section=document.createElement("section"),status=document.createElement("p");

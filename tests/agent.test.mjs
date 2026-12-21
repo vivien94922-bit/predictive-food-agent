@@ -165,3 +165,13 @@ test("無菜單時提供明確的搜尋參考",async()=>{
  assert.ok(menuSearchSuggestions("純i串燒販賣所").includes("雞肉串"));
  assert.ok(menuSearchSuggestions("飲料店").includes("紅茶"));
 });
+test("店家推薦只顯示同通路可售且有價格的前三項",async()=>{
+ const {verifiedShopChoices}=await import("../agent-logic.mjs");
+ const shop={code:"a",channel:"foodpanda"};
+ const item=(name,price,extra={})=>({name,price,shopCode:"a",channel:"foodpanda",available:true,...extra});
+ const result=verifiedShopChoices([item("甲",90),item("乙",70),item("丙",80),item("丁",100),
+  item("停售",10,{available:false}),item("別店",1,{shopCode:"b"}),item("別平台",2,{channel:"Uber Eats"}),item("未知價",null)],shop);
+ assert.deepEqual(result.items.map(x=>x.name),["乙","丙","甲"]);
+ assert.equal(result.basis,"品項價格由低至高");
+ assert.equal(verifiedShopChoices([],shop).items.length,0);
+});
