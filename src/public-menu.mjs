@@ -1,14 +1,16 @@
 export async function lookupPublicMenu(shop,{key=process.env.OPENAI_API_KEY,request=fetch}={}){
  if(!key)return {status:"not_configured",items:[]};
- const response=await request("https://api.openai.com/v1/responses",{
+ let response;
+ try{response=await request("https://api.openai.com/v1/responses",{
   method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
   body:JSON.stringify({model:process.env.OPENAI_WEB_MODEL||"gpt-4.1",
    tools:[{type:"web_search"}],input:"請搜尋台灣店家「"+shop+"」公開菜單。只列有明確來源的品項與新台幣價格。"+
    '回傳 JSON 陣列，每項包含 name、price（數字）、source（來源網址）。找不到確切分店價格就回傳 []。'+
    "這是公開菜單參考價，勿宣稱為外送即時價。"}),
   signal:AbortSignal.timeout(45000)
- });
- if(!response.ok)throw Error("公開菜單查詢暫時無法使用");
+ });}catch{return {status:"network_error",items:[]};}
+ if(!response.ok)return {status:response.status===401?"invalid_key":
+  response.status===429?"rate_limited":response.status===403?"access_denied":"model_unavailable",items:[]};
  const data=await response.json();
  const content=(data.output||[]).filter(x=>x.type==="message").flatMap(x=>x.content||[]);
  const urls=new Set(content.flatMap(x=>x.annotations||[]).filter(x=>x.type==="url_citation").map(x=>x.url));

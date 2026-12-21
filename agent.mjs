@@ -217,30 +217,35 @@ async function draft(){
 function publicMenuLookup(shop,controls,form){
  const section=document.createElement("section"),status=document.createElement("p");
  const trigger=document.createElement("button");trigger.type="button";trigger.textContent="AI 查詢公開菜單";
- section.append(trigger,status);form.append(section);
+ const google=document.createElement("a");
+ google.href="https://www.google.com/search?q="+encodeURIComponent(shop+" 菜單 價格");
+ google.target="_blank";google.rel="noopener noreferrer";google.textContent="查看 Google 菜單搜尋";
+ section.append(trigger,status,google);form.append(section);
  trigger.onclick=async()=>{
   trigger.disabled=true;status.textContent="正在查詢公開菜單…";
   try{
    const r=await fetch("/api/public-menu",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({shop})});
-   const data=await r.json();if(!r.ok)throw Error();
-   section.querySelector("select")?.remove();section.querySelector("a")?.remove();
+   if(!r.ok)throw Error(r.status===404?"請重新啟動飯糰助理伺服器，載入新版查詢功能。":"伺服器暫時無法查詢。");
+   const data=await r.json();
+   section.querySelector("select")?.remove();section.querySelector("a[data-source]")?.remove();
    if(!data.items.length){
-    status.textContent=data.status==="not_configured"?"尚未設定 AI 查詢金鑰。":"找不到有來源的分店價格。";
-    const link=document.createElement("a");link.href="https://www.google.com/search?q="+encodeURIComponent(shop+" 菜單 價格");
-    link.target="_blank";link.rel="noopener noreferrer";link.textContent="查看 Google 菜單搜尋";section.append(link);return;
+    const messages={not_configured:"尚未設定 AI 查詢金鑰。",invalid_key:"AI 金鑰無效，請確認設定。",
+     rate_limited:"AI 查詢額度或速率已達限制。",access_denied:"目前帳號無法使用此查詢。",
+     model_unavailable:"模型或搜尋功能目前無法使用。",network_error:"無法連線至 AI 服務，請檢查網路。"};
+    status.textContent=messages[data.status]||"找不到有來源的分店價格。";return;
    }
    status.textContent="公開菜單參考價，外送價格請以平台為準。";
    const select=document.createElement("select");select.setAttribute("aria-label","套用公開菜單");
    select.add(new Option("選擇要套用的品項",""));
    data.items.forEach((item,i)=>select.add(new Option(item.name+" · NT$ "+item.price,String(i))));
-   const link=document.createElement("a");link.target="_blank";link.rel="noopener noreferrer";link.textContent="查看價格來源";
+   const link=document.createElement("a");link.dataset.source="true";link.target="_blank";link.rel="noopener noreferrer";link.textContent="查看價格來源";
    select.onchange=()=>{
     if(select.value==="")return;
     const item=data.items[Number(select.value)];
     controls.item.value=item.name;controls.price.value=item.price;link.href=item.source;
    };
    section.append(select,link);
-  }catch{status.textContent="查詢暫時失敗，請稍後重試。";}
+  }catch(e){status.textContent=e.message||"查詢暫時失敗，可使用 Google 搜尋。";}
   finally{trigger.disabled=false;}
  };
 }
