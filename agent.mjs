@@ -141,7 +141,7 @@ async function search(text){
  if(!coords){say("請先完成定位，我才能查附近店家。");manual();return;}
  try{
  const menuQuery=general?"":(/口渴|好渴/.test(text)?"飲料":text.replace(/我要吃|我想吃|想吃|想喝|幫我訂|幫我找|我要|想找|搜尋|推薦|預算\s*\d+\s*元?/g," ").replace(/[，。！？,]/g," ").trim()).replace(/麥當勞|摩斯漢堡|星巴克/g," $& ");
- const menu=await searchMenu(menuQuery,general);
+ const menu=await searchMenu(menuQuery,general,text);
  if(menu==="shown")return;
   const data=await loadShops(coords);if(data.sources?.uberEats==="not_configured")say("Uber Eats 尚未設定授權資料來源。");else if(data.sources?.uberEats==="unavailable")say("Uber Eats 資料暫時無法取得。");if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");lastShops=rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,prefs);
   if(!lastShops.length){say("附近目前沒有查到符合「"+(intent.query||intent.category||intent.brand||"需求")+"」的營業店家。可以換個品項或調整預算再試。");return;}
@@ -316,12 +316,14 @@ function watchOrder(id,initial){
 
 
 
-async function searchMenu(query,popular){
+async function searchMenu(query,popular,text){
  try{
-  const r=await fetch("/api/menu/search",{method:"POST",headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({...coords,query,popular,budget:prefs.budget,hard:prefs.hard,disliked:prefs.disliked})});
+  const useAgent=!popular&&Boolean(text);
+  const r=await fetch(useAgent?"/api/agent/plan":"/api/menu/search",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({...coords,query,popular,text,budget:prefs.budget,hard:prefs.hard,disliked:prefs.disliked})});
   if(!r.ok)throw Error();
-  const data=await r.json();
+  const response=await r.json();
+  const data=useAgent?{status:response.sourceStatus,items:response.candidates||[]}:response;
   if(data.status!=="connected"){say("目前尚未連接平台菜單與銷量資料，先顯示附近店家。");return "fallback";}
   if(!data.items.length){say(popular?"平台尚無可驗證的熱門排行資料。":"沒有符合關鍵字及限制的品項。");return "fallback";}
   renderMenuChoices(data.items);

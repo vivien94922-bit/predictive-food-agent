@@ -1,0 +1,13 @@
+{
+  "name": "predictive-food-agent",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "demo": "node scripts/agent-demo.mjs",
+    "browser:install": "playwright install chromium"
+  },
+  "engines": {"node": ">=24"},
+  "dependencies": {"playwright": "^1.55.0"}
+}

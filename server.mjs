@@ -1,4 +1,5 @@
 import {searchMenus} from "./menu-service.mjs";
+import {runAgent} from "./src/agent.mjs";
 import {createOrderService} from "./order-service.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
@@ -32,6 +33,23 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="POST"&&url.pathname==="/api/agent/plan"){
+        try{
+          let body="";for await(const chunk of req){body+=chunk;if(body.length>10000)return send(413,{error:"內容過長"});}
+          const d=JSON.parse(body);
+          if(!validCoordinates(d.lat,d.lon)||typeof d.text!=="string"||!d.text.trim()||d.text.length>1000)
+            return send(400,{error:"需求格式錯誤"});
+          let sourceStatus="unavailable";
+          const result=await runAgent({text:d.text,previous:{budget:Number.isFinite(d.budget)&&d.budget>0?d.budget:200,
+            hard:Array.isArray(d.hard)?d.hard.filter(x=>typeof x==="string").slice(0,50):[]},
+            search:async intent=>{
+              const query=[intent.brand,intent.query||intent.category].filter(Boolean).join(" ");
+              const data=await searchMenus({lat:d.lat,lon:d.lon,query,popular:false,budget:intent.budget,hard:intent.hard,disliked:[]});
+              sourceStatus=data.status;return data.items;
+            }});
+          return send(200,{...result,sourceStatus});
+        }catch(e){return send(503,{error:e.message});}
+      }
       if(req.method==="GET"&&url.pathname.startsWith("/api/quotes/")){try{return send(200,orders.getQuote(decodeURIComponent(url.pathname.slice(12))));}catch(e){return send(400,{error:e.message});}}
       if(req.method==="GET"&&url.pathname==="/api/orders/capabilities")return send(200,orders.capabilities());
       if(req.method==="GET"&&url.pathname.startsWith("/api/orders/")){
