@@ -57,10 +57,11 @@ async function locate(){
  }
 }
 document.querySelector("#locate").onclick=locate;
-function dialog(title,fields,onSubmit){
+function dialog(title,fields,onSubmit,setup){
  const d=document.createElement("dialog"),form=document.createElement("form");const h=document.createElement("h2");h.textContent=title;d.append(h);d.append(form);
  const controls={};
  for(const [key,label,value,type="text",options=[]] of fields){const l=document.createElement("label");l.textContent=label;const el=document.createElement(type==="select"?"select":"input");if(type==="select"){for(const option of options){const o=document.createElement("option");o.value=option;o.textContent=option||"請選擇品項";el.append(o);}}else{el.type=type;if(options.length){const list=document.createElement("datalist");list.id="suggest-"+key;for(const value of options){const opt=document.createElement("option");opt.value=value;list.append(opt);}el.setAttribute("list",list.id);l.append(list);}}if(type==="checkbox"){el.checked=Boolean(value);}if(type==="number")el.step="any";el.value=value??"";el.required=type!=="checkbox"&&!["hard","custom","disliked","liked","floor","rememberFloor"].includes(key);l.append(el);form.append(l);controls[key]=el;}
+ if(setup)setup(controls,form);
  const actions=document.createElement("div");actions.className="actions";form.append(actions);
  const submit=document.createElement("button");submit.type="submit";submit.textContent="確認";actions.append(submit);
  button("取消",()=>d.close(),actions);
@@ -182,7 +183,7 @@ async function draft(){
    [["item","選擇平台品項與價格","","select",["",...new Set(labels)]]]:
    [["item","平台上確認的品項（建議僅供搜尋參考）",shop.itemName||"","text",menuSearchSuggestions(shop.name)],["price","平台顯示的品項價格 NT$","","number"]]),
   ["quantity","數量 1–20","1","number"],
-  ["payment","付款方式",""],
+  ["payment","付款方式","","select",["","現金","信用卡"]],
   ["address","本次外送地址（已帶入定位，可修改）",currentAddress],
   ["floor","樓層／房號（定位無法判斷，可選填）",floor],
   ["rememberFloor","記住此地址的樓層",false,"checkbox"]
@@ -201,7 +202,37 @@ async function draft(){
    say("已確認需求，尚未送單。請到平台核對最終總價並完成訂購。");
    choices([["開啟外送平台",()=>window.open(shop.channel==="Uber Eats"?"https://www.ubereats.com/tw":"https://www.foodpanda.com.tw/","_blank","noopener,noreferrer")],["重新選餐",draft]]);
   }],["重新選餐",draft]]);
- });
+ },!options.length?(controls,form)=>publicMenuLookup(shop.name,controls,form):null);
+}
+function publicMenuLookup(shop,controls,form){
+ const section=document.createElement("section"),status=document.createElement("p");
+ const trigger=document.createElement("button");trigger.type="button";trigger.textContent="AI 查詢公開菜單";
+ section.append(trigger,status);form.append(section);
+ trigger.onclick=async()=>{
+  trigger.disabled=true;status.textContent="正在查詢公開菜單…";
+  try{
+   const r=await fetch("/api/public-menu",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({shop})});
+   const data=await r.json();if(!r.ok)throw Error();
+   section.querySelector("select")?.remove();section.querySelector("a")?.remove();
+   if(!data.items.length){
+    status.textContent=data.status==="not_configured"?"尚未設定 AI 查詢金鑰。":"找不到有來源的分店價格。";
+    const link=document.createElement("a");link.href="https://www.google.com/search?q="+encodeURIComponent(shop+" 菜單 價格");
+    link.target="_blank";link.rel="noopener noreferrer";link.textContent="查看 Google 菜單搜尋";section.append(link);return;
+   }
+   status.textContent="公開菜單參考價，外送價格請以平台為準。";
+   const select=document.createElement("select");select.setAttribute("aria-label","套用公開菜單");
+   select.add(new Option("選擇要套用的品項",""));
+   data.items.forEach((item,i)=>select.add(new Option(item.name+" · NT$ "+item.price,String(i))));
+   const link=document.createElement("a");link.target="_blank";link.rel="noopener noreferrer";link.textContent="查看價格來源";
+   select.onchange=()=>{
+    if(select.value==="")return;
+    const item=data.items[Number(select.value)];
+    controls.item.value=item.name;controls.price.value=item.price;link.href=item.source;
+   };
+   section.append(select,link);
+  }catch{status.textContent="查詢暫時失敗，請稍後重試。";}
+  finally{trigger.disabled=false;}
+ };
 }
 async function prepareQuote(shop,v,mode){
  try{

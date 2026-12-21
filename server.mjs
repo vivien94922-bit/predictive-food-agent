@@ -1,5 +1,6 @@
 import {searchMenus} from "./menu-service.mjs";
 import {runAgent} from "./src/agent.mjs";
+import {lookupPublicMenu} from "./src/public-menu.mjs";
 import {createOrderService} from "./order-service.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
@@ -33,6 +34,14 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="POST"&&url.pathname==="/api/public-menu"){
+        try{
+          let body="";for await(const chunk of req){body+=chunk;if(body.length>1000)return send(413,{error:"內容過長"});}
+          const {shop}=JSON.parse(body);
+          if(typeof shop!=="string"||!shop.trim()||shop.length>100)return send(400,{error:"店家名稱格式錯誤"});
+          return send(200,await lookupPublicMenu(shop));
+        }catch(e){return send(503,{error:e.message});}
+      }
       if(req.method==="POST"&&url.pathname==="/api/agent/plan"){
         try{
           let body="";for await(const chunk of req){body+=chunk;if(body.length>10000)return send(413,{error:"內容過長"});}
