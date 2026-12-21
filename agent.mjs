@@ -17,7 +17,8 @@ function say(text,mine=false){const el=document.createElement("div");el.classNam
 function button(label,fn,parent=quick){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;parent.append(b);return b;}
 function choices(items){quick.replaceChildren();for(const [label,fn] of items)button(label,fn);}
 function updateContext(){
- const position=coords?(place?place+" · ":"")+coords.lat.toFixed(5)+", "+coords.lon.toFixed(5):"尚未定位";
+ const floor=prefs.deliveryFloorAddress===currentAddress?(prefs.deliveryFloor||""):"";
+ const position=coords?(currentAddress||place||"已定位")+(floor?" · "+floor:""):"尚未定位";
  context.textContent=new Date().toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit"})+" · "+position+" · "+weather+(providerStatus?" · "+providerStatus:"");
 }
 let locationAttempt=0;
@@ -60,6 +61,9 @@ async function locate(){
  }
 }
 document.querySelector("#locate").onclick=locate;
+const manualLocationButton=document.createElement("button");
+manualLocationButton.type="button";manualLocationButton.textContent="輸入地址";
+manualLocationButton.onclick=manual;document.querySelector("#locate").after(manualLocationButton);
 function dialog(title,fields,onSubmit,setup){
  const d=document.createElement("dialog"),form=document.createElement("form");const h=document.createElement("h2");h.textContent=title;d.append(h);d.append(form);
  const controls={};
@@ -68,10 +72,30 @@ function dialog(title,fields,onSubmit,setup){
  const actions=document.createElement("div");actions.className="actions";form.append(actions);
  const submit=document.createElement("button");submit.type="submit";submit.textContent="確認";actions.append(submit);
  button("取消",()=>d.close(),actions);
- form.onsubmit=e=>{e.preventDefault();const values=Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.type==="checkbox"?v.checked:v.value]));try{onSubmit(values);d.close();}catch(err){const msg=form.querySelector(".form-error")||document.createElement("p");msg.className="form-error";msg.setAttribute("role","alert");msg.textContent=err.message;form.prepend(msg);}};
+ form.onsubmit=async e=>{e.preventDefault();if(submit.disabled)return;submit.disabled=true;const values=Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.type==="checkbox"?v.checked:v.value]));try{await onSubmit(values);d.close();}catch(err){const msg=form.querySelector(".form-error")||document.createElement("p");msg.className="form-error";msg.setAttribute("role","alert");msg.textContent=err.message;form.prepend(msg);}finally{submit.disabled=false;}};
  d.onclose=()=>d.remove();document.body.append(d);d.showModal();
 }
-function manual(){say("無法自動定位。請輸入所在位置的緯度與經度，或允許瀏覽器定位後重試。");choices([["手動設定位置",()=>dialog("設定位置",[["lat","緯度","","number"],["lon","經度","","number"]],v=>{const lat=Number(v.lat),lon=Number(v.lon);if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw Error("座標格式錯誤");locationAttempt++;coords={lat,lon};place="手動位置";weather="天氣未更新";updateContext();say("位置已設定。");})],["重新定位",locate]]);}
+function manual(){
+ dialog("輸入所在地址",[
+  ["city","縣市（例如桃園市）",""],["district","行政區（例如中壢區）",""],
+  ["road","路／街及段（例如中北路）",""],["number","門牌（例如 200 號）",""],
+  ["floor","樓層／房號（選填）",""]
+ ],async v=>{
+  const base=[v.city,v.district,v.road,v.number].map(x=>x.trim()).join("");
+  if([v.city,v.district,v.road,v.number].some(x=>!x.trim()))throw Error("請填寫完整地址。");
+  const response=await fetch("/api/address/search",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({city:v.city,district:v.district,road:v.road,number:v.number})});
+  const data=await response.json();if(!response.ok)throw Error(data.error||"地址查詢失敗。");
+  if(!data.results.length)throw Error("找不到這個門牌，請確認縣市、行政區與路名。");
+  say("找到地址候選，請選擇正確位置。");
+  choices(data.results.map(r=>[r.label,()=>{
+   locationAttempt++;coords={lat:r.lat,lon:r.lon};place=base;currentAddress=base;
+   prefs.deliveryFloor=v.floor.trim();prefs.deliveryFloorAddress=base;save();
+   weather="正在取得天氣";updateContext();refreshWeather();loadShops(coords).catch(()=>{});
+   say("已設定位置："+base+(v.floor?" "+v.floor:""));choices([]);
+  }]));
+ });
+}
 function settings(){
  const d=document.createElement("dialog");d.className="friendly-settings";
  const form=document.createElement("form");d.append(form);

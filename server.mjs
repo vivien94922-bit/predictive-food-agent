@@ -1,6 +1,7 @@
 import {searchMenus} from "./menu-service.mjs";
 import {runAgent} from "./src/agent.mjs";
 import {lookupPublicMenu} from "./src/public-menu.mjs";
+import {formatManualAddress,normalizeAddressResults} from "./src/address.mjs";
 import {createOrderService} from "./order-service.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
@@ -34,6 +35,17 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="POST"&&url.pathname==="/api/address/search"){
+        try{
+          let body="";for await(const chunk of req){body+=chunk;if(body.length>1000)return send(413,{error:"地址過長"});}
+          const {base}=formatManualAddress(JSON.parse(body));
+          const query=new URLSearchParams({q:base+", 台灣",format:"jsonv2",limit:"5",countrycodes:"tw","accept-language":"zh-TW"});
+          const response=await fetch("https://nominatim.openstreetmap.org/search?"+query,{
+            headers:{"User-Agent":"PredictiveFoodAgent/1.0"},signal:AbortSignal.timeout(12000)});
+          if(!response.ok)throw Error();
+          return send(200,{results:normalizeAddressResults(await response.json())});
+        }catch{return send(503,{error:"地址查詢失敗，請確認欄位或稍後重試。"});}
+      }
       if(req.method==="POST"&&url.pathname==="/api/public-menu"){
         try{
           let body="";for await(const chunk of req){body+=chunk;if(body.length>1000)return send(413,{error:"內容過長"});}
