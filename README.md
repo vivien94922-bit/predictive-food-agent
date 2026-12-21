@@ -71,3 +71,13 @@ Foodpanda 既有來源是平台網站使用的店家列表，並非正式合作 
 來源文件
 - https://developer.foodpanda.com/en/documentation/introduction
 - https://developer.uber.com/docs/eats/introduction
+
+## 訂餐流程與正式閘道
+
+選擇店家後輸入品項、數量、地址與付款方式，先取得報價，再於對話確認。未設定正式閘道時只能建立模擬訂單。模擬報價為每份 NT$50 加 NT$30，純測試數值。頁面每 5 秒查詢狀態，送達後停止。
+
+order-service.mjs 提供 quote、submit、status。報價有效 5 分鐘，送單必須帶確認與報價 ID。同一報價重複提交會回傳既有結果。此版本的訂單與報價存於伺服器記憶體，重啟後無法查詢，適合原型展示。
+
+正式整合需要平台授權與團隊實作的 HTTPS 閘道。設定 ORDER_GATEWAY_URL、ORDER_GATEWAY_CHANNELS（foodpanda、Uber Eats，以逗號分隔）及選用 ORDER_GATEWAY_TOKEN。閘道需提供 POST /quotes、POST /orders、GET /orders/{id}。報價回傳 quoteId、total、expiresAt，送單回傳 orderId、status，查詢回傳 status。閘道必須驗證店家、品項、即時總價、使用者付款授權及報價有效期，並依 idempotencyKey 去重。
+
+設定環境變數本身不會取得平台權限。正式部署前需補上持久化、身分驗證、訂單查詢與失敗對帳機制，並由平台確認可用的地區及下單範圍。逾時後可能已送出，必須先對帳，避免重複下單。

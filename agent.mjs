@@ -146,14 +146,51 @@ async function search(text){
   });thread.scrollTop=thread.scrollHeight;
  }catch{say("目前無法取得外送店家資料，請稍後重試。");}
 }
-function draft(){if(!selected)return;
- dialog("最後確認 · "+selected.name,[["item","品項與數量",""],["custom","客製需求",""],["total","含費用預估總價","","number"],["payment","付款方式",""],["address","本次外送門牌與樓層",""]],v=>{
-  const req=makeRequest({...v,shop:selected.name,total:Number(v.total)},true);
-  prefs.records.unshift({id:Date.now(),shop:req.shop,item:req.item,total:req.total,status:req.status,submitted:false});save();
-  say("已建立訂餐請求：\n"+req.shop+" · "+req.item+"\n預估 NT$ "+req.total+" · "+req.payment+"\n狀態：待執行。尚未送至平台，未扣款。");
-  choices([["查看請求",history],["留下回饋",feedback]]);
- });}
-function history(){say(prefs.records.length?prefs.records.map(r=>r.shop+" · "+r.item+" · "+r.status+"（未送出）").join("\n"):"目前沒有訂餐請求。");}
+async function postOrder(path,body){
+ const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const data=await r.json();if(!r.ok)throw Error(data.error||"訂餐服務暫時無法使用");return data;
+}
+async function draft(){
+ if(!selected)return;
+ const shop={...selected};
+ let capabilities={};
+ try{capabilities=await (await fetch("/api/orders/capabilities")).json();}catch{}
+ const live=capabilities[shop.channel]===true;
+ say(live?"此通路已設定正式閘道，請填寫需求取得報價。":"此通路尚未授權下單。你可體驗明確標示的模擬訂單。");
+ dialog(live?"取得正式報價 · "+shop.name:"模擬訂餐 · "+shop.name,[
+  ["item","品項，例如小薯",""],["quantity","數量 1–20","1","number"],
+  ["payment","付款方式",""],["address","本次外送地址與樓層",""]
+ ],v=>prepareQuote(shop,v,live?"live":"simulation"));
+}
+async function prepareQuote(shop,v,mode){
+ try{
+  const q=await postOrder("/api/quotes",{channel:shop.channel,shopCode:shop.code,shop:shop.name,
+   item:v.item,quantity:Number(v.quantity),payment:v.payment,address:v.address,mode});
+  say((mode==="simulation"?"模擬報價":"正式報價")+"：\n"+q.shop+" · "+q.item+" × "+q.quantity+
+   "\n總額 NT$ "+q.total+" · "+q.payment+"\n地址："+q.address);
+  choices([["確認"+(mode==="simulation"?"模擬":"正式")+"訂購",async()=>{
+   if(!window.confirm("確認以上品項、總額、地址與付款方式？"+(mode==="simulation"?" 此為測試，不會扣款。":" 將送出正式訂單。")))return;
+   try{
+    const order=await postOrder("/api/orders",{quoteId:q.id,confirmed:true});
+    prefs.records.unshift({...order,orderId:order.id});save();
+    say((mode==="simulation"?"模擬訂單已建立。":"平台已確認訂單。")+"目前狀態："+order.status);
+    choices([["更新訂單狀態",()=>track(order.id)],["留下回饋",feedback]]); watchOrder(order.id,order.status);
+   }catch(e){say("送單結果待確認："+e.message+"。請勿重複下單，先核對平台紀錄。");}
+  }],["取消",()=>{choices([]);say("已取消，未送單。");}]]);
+ }catch(e){say("無法取得報價："+e.message);}
+}
+async function track(id){
+ try{const r=await fetch("/api/orders/"+encodeURIComponent(id));const o=await r.json();if(!r.ok)throw Error(o.error);
+  const saved=prefs.records.find(x=>x.orderId===id);if(saved){saved.status=o.status;save();}
+  say((o.mode==="simulation"?"模擬":"正式")+"訂單狀態："+o.status);
+ }catch(e){say("無法更新狀態："+e.message);}
+}
+function history(){
+ if(!prefs.records.length){say("目前沒有訂單紀錄。");return;}
+ say(prefs.records.map(r=>r.shop+" · "+r.item+" · "+r.status+(r.mode==="simulation"?"（模擬）":"")).join("\n"));
+ const latest=prefs.records.find(r=>r.orderId);
+ if(latest)choices([["更新最新訂單狀態",()=>track(latest.orderId)],["留下回饋",feedback]]);
+}
 function feedback(){const r=prefs.records[0];if(!r){say("目前沒有可回饋的請求。");return;}
  dialog("用餐回饋",[["rating","評分 1–5","5","number"],["detail","口味、份量與價格感受",""],["again","會再點嗎？是／否","是"]],v=>{if(+v.rating<1||+v.rating>5)throw Error("請輸入 1–5 星");Object.assign(r,learnFeedback(r,{...v,rating:+v.rating}));save();say("已記錄回饋，下次推薦會參考。");});
 }
@@ -231,3 +268,19 @@ async function loadShops(location){
  providerStatus="Foodpanda "+label(data.sources?.foodpanda)+" / Uber Eats "+label(data.sources?.uberEats);
  updateContext();return data;
 }
+
+const watching=new Set();
+function watchOrder(id,initial){
+ if(watching.has(id))return;watching.add(id);
+ let last=initial;
+ const timer=setInterval(async()=>{
+  try{
+   const r=await fetch("/api/orders/"+encodeURIComponent(id));if(!r.ok){clearInterval(timer);watching.delete(id);return;}
+   const o=await r.json();
+   if(o.status!==last){last=o.status;const saved=prefs.records.find(x=>x.orderId===id);if(saved){saved.status=o.status;save();}
+    say((o.mode==="simulation"?"模擬":"正式")+"訂單更新："+o.status);}
+   if(/送達|完成|取消|失敗|delivered|cancelled|failed/i.test(o.status)){clearInterval(timer);watching.delete(id);}
+  }catch{/* 下一次輪詢再嘗試 */}
+ },5000);
+}
+

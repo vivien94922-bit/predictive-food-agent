@@ -1,3 +1,4 @@
+import {createOrderService} from "./order-service.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
@@ -25,10 +26,24 @@ export async function interpret(text, key=process.env.OPENAI_API_KEY) {
 }
 const files=new Map([["/","index.html"],["/styles.css","styles.css"],["/chat.js","chat.js"],["/request.mjs","request.mjs"],["/agent.mjs","agent.mjs"],["/agent-logic.mjs","agent-logic.mjs"]]);
 export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={}) {
+  const orders=createOrderService();
   return createServer(async(req,res)=>{
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="GET"&&url.pathname==="/api/orders/capabilities")return send(200,orders.capabilities());
+      if(req.method==="GET"&&url.pathname.startsWith("/api/orders/")){
+        try{return send(200,await orders.status(decodeURIComponent(url.pathname.slice(12))));}
+        catch(e){return send(400,{error:e.message});}
+      }
+      if(req.method==="POST"&&["/api/quotes","/api/orders"].includes(url.pathname)){
+        try{
+          let body="";for await(const chunk of req){body+=chunk;if(body.length>10000)return send(413,{error:"內容過長"});}
+          const data=JSON.parse(body);
+          const result=url.pathname==="/api/quotes"?await orders.quote(data):await orders.submit(data.quoteId,data.confirmed===true);
+          return send(200,result);
+        }catch(e){return send(400,{error:e.message});}
+      }
       if(req.method==="GET"&&url.pathname==="/api/shops"){
         const lat=Number(url.searchParams.get("lat")),lon=Number(url.searchParams.get("lon"));
         if(!url.searchParams.has("lat")||!url.searchParams.has("lon")||!validCoordinates(lat,lon))return send(400,{error:"位置格式錯誤"});
