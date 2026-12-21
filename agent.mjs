@@ -1,4 +1,4 @@
-import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,validateSettings,mealTimeOptions} from "./agent-logic.mjs";
+import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,validateSettings,mealTimeOptions,foodChoiceOptions} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,quietStart:"22:00",quietEnd:"08:00",times:["08:00","12:00","18:00","22:00"],budget:200,records:[],closed:{}};
@@ -132,7 +132,7 @@ async function search(text){
  if(text==="幫我找附近餐點")intent.category="";
  if(!general&&!intent.category&&!intent.brand&&!intent.query&&/^[\p{L}\p{N}]{2,20}$/u.test(text.trim())&&!/你好|謝謝|不知道|哈{2,}/.test(text)){intent.query=text.trim();}
  if(!general&&!intent.category&&!intent.brand&&!intent.query&&text!=="幫我找附近餐點"){say("我還不確定你想吃什麼。可以說「想喝紅茶」或「找午餐便當」。");choices([["找午餐",()=>send("想吃午餐")],["找飲料",()=>send("想喝飲料")]]);return;}
- lastIntent=intent;
+ lastIntent=intent;renderFoodChoices(intent);
  if(!coords){say("請先完成定位，我才能查附近店家。");manual();return;}
  try{
  const menuQuery=general?"":(/口渴|好渴/.test(text)?"飲料":text.replace(/我要吃|我想吃|想吃|想喝|幫我訂|幫我找|我要|想找|搜尋|推薦|預算\s*\d+\s*元?/g," ").replace(/[，。！？,]/g," ").trim()).replace(/麥當勞|摩斯漢堡|星巴克/g," $& ");
@@ -298,6 +298,7 @@ async function searchMenu(query,popular){
   const data=await r.json();
   if(data.status!=="connected"){say("目前尚未連接平台菜單與銷量資料，先顯示附近店家。");return "fallback";}
   if(!data.items.length){say(popular?"平台尚無可驗證的熱門排行資料。":"沒有符合關鍵字及限制的品項。");return "fallback";}
+  renderMenuChoices(data.items);
   say(popular?"依平台提供的統計期間與銷量列出熱門品項。":"找到以下品項，依距離排序。");
   lastShops=data.items.map(i=>({name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name}));
   data.items.forEach((i,index)=>{
@@ -313,3 +314,25 @@ async function searchMenu(query,popular){
 }
 
 
+
+function renderFoodChoices(intent={}){
+ const root=document.querySelector("#food-options");root.replaceChildren();
+ document.querySelector("#food-hint").textContent="搜尋建議，實際供應以平台菜單為準。也可以直接在對話輸入需求。";
+ for(const option of foodChoiceOptions(intent)){
+  const b=document.createElement("button");b.type="button";b.textContent=option.label;
+  b.onclick=()=>send(option.query);root.append(b);
+ }
+}
+renderFoodChoices();
+
+function renderMenuChoices(items){
+ const root=document.querySelector("#food-options");root.replaceChildren();
+ document.querySelector("#food-hint").textContent="符合目前需求的品項，可直接點選進入確認。";
+ items.slice(0,20).forEach(i=>{
+  const b=document.createElement("button");b.type="button";b.textContent=i.name+" · "+i.shop+" · "+i.channel;
+  b.onclick=()=>{
+   if(prefs.hard.length&&!window.confirm("請先確認品項不含你的禁忌與過敏原。已確認？"))return;
+   selected={name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name};draft();
+  };root.append(b);
+ });
+}

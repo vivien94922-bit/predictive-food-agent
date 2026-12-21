@@ -124,3 +124,10 @@ test("unlisted food requests search the actual shop names and cuisines",()=>{
  assert.deepEqual(rankNearby(shops,intent).map(s=>s.name),["鹽酥雞攤"]);
  assert.equal(intentOf("想吃什麼").query,undefined);
 });
+
+import {foodChoiceOptions} from "../agent-logic.mjs";
+test("selectable suggestions respect explicit brand and category",()=>{
+ assert.equal(foodChoiceOptions({brand:"麥當勞"})[0].query,"麥當勞 小薯");
+ assert.deepEqual(foodChoiceOptions({category:"甜點"}).map(x=>x.label),["蛋糕","布丁","泡芙","冰淇淋"]);
+ assert.deepEqual(foodChoiceOptions({brand:"未知品牌"}),[]);
+});

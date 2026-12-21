@@ -123,3 +123,10 @@ export function validateSettings(budget,times){
 export function mealTimeOptions(current){
  return [...new Set([...Array.from({length:48},(_,j)=>String(Math.floor(j/2)).padStart(2,"0")+":"+(j%2?"30":"00")),current].filter(Boolean))].sort();
 }
+
+export function foodChoiceOptions(intent={}){
+ const brands={"麥當勞":["小薯","麥香雞","雞塊","玉米湯"],"星巴克":["拿鐵","美式咖啡","蛋糕"],"摩斯漢堡":["摩斯漢堡","薯條","紅茶"]};
+ const categories={"甜點":["蛋糕","布丁","泡芙","冰淇淋"],"飲料":["紅茶","奶茶","咖啡","果汁"],"咖哩":["咖哩飯","咖哩麵"],"早餐":["飯糰","蛋餅","吐司"],"麵":["牛肉麵","拉麵","湯麵"],"飯":["雞肉飯","便當","丼飯"],"火鍋":["火鍋","涮涮鍋"]};
+ const items=intent.brand?(brands[intent.brand]||[]):(categories[intent.category]||["小薯","咖哩飯","紅茶","蛋糕"]);
+ return items.map(name=>({label:name,query:intent.brand&&name!==intent.brand?intent.brand+" "+name:name}));
+}
