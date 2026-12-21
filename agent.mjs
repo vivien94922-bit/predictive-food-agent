@@ -1,4 +1,4 @@
-import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting} from "./agent-logic.mjs";
+import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,validateSettings} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,quietStart:"22:00",quietEnd:"08:00",times:["08:00","12:00","18:00","22:00"],budget:200,records:[],closed:{}};
@@ -53,15 +53,33 @@ document.querySelector("#locate").onclick=locate;
 function dialog(title,fields,onSubmit){
  const d=document.createElement("dialog"),form=document.createElement("form");const h=document.createElement("h2");h.textContent=title;d.append(h);d.append(form);
  const controls={};
- for(const [key,label,value,type="text"] of fields){const l=document.createElement("label");l.textContent=label;const el=document.createElement("input");el.type=type;if(type==="number")el.step="any";el.value=value??"";el.required=!["hard","custom","disliked","liked"].includes(key);l.append(el);form.append(l);controls[key]=el;}
+ for(const [key,label,value,type="text"] of fields){const l=document.createElement("label");l.textContent=label;const el=document.createElement("input");el.type=type;if(type==="checkbox"){el.checked=Boolean(value);}if(type==="number")el.step="any";el.value=value??"";el.required=type!=="checkbox"&&!["hard","custom","disliked","liked"].includes(key);l.append(el);form.append(l);controls[key]=el;}
  const actions=document.createElement("div");actions.className="actions";form.append(actions);
  const submit=document.createElement("button");submit.type="submit";submit.textContent="確認";actions.append(submit);
  button("取消",()=>d.close(),actions);
- form.onsubmit=e=>{e.preventDefault();const values=Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.value]));try{onSubmit(values);d.close();}catch(err){say(err.message);}};
+ form.onsubmit=e=>{e.preventDefault();const values=Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.type==="checkbox"?v.checked:v.value]));try{onSubmit(values);d.close();}catch(err){const msg=form.querySelector(".form-error")||document.createElement("p");msg.className="form-error";msg.setAttribute("role","alert");msg.textContent=err.message;form.prepend(msg);}};
  d.onclose=()=>d.remove();document.body.append(d);d.showModal();
 }
 function manual(){say("無法自動定位。請輸入所在位置的緯度與經度，或允許瀏覽器定位後重試。");choices([["手動設定位置",()=>dialog("設定位置",[["lat","緯度","","number"],["lon","經度","","number"]],v=>{const lat=Number(v.lat),lon=Number(v.lon);if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw Error("座標格式錯誤");locationAttempt++;coords={lat,lon};place="手動位置";weather="天氣未更新";updateContext();say("位置已設定。");})],["重新定位",locate]]);}
-function settings(){dialog("飲食與提醒設定",[["hard","絕對不吃／過敏原（逗號分隔）",prefs.hard.join("、")],["disliked","討厭的食物（逗號分隔）",prefs.disliked.join("、")],["liked","喜歡的口味／料理（選填）",prefs.liked.join("、")],["budget","含外送費預算",prefs.budget,"number"],["active","主動詢問（1 開 / 0 關）",prefs.active?1:0,"number"],["quietStart","勿擾開始",prefs.quietStart,"time"],["quietEnd","勿擾結束",prefs.quietEnd,"time"],...prefs.times.map((t,i)=>["t"+i,["早餐","午餐","晚餐","宵夜"][i],t,"time"])],v=>{prefs.hard=v.hard.split(/[、,，]/).map(s=>s.trim()).filter(Boolean);prefs.disliked=v.disliked.split(/[、,，]/).map(s=>s.trim()).filter(Boolean);prefs.liked=v.liked.split(/[、,，]/).map(s=>s.trim()).filter(Boolean);prefs.budget=Math.max(1,Number(v.budget));prefs.active=v.active==="1";prefs.quietStart=v.quietStart;prefs.quietEnd=v.quietEnd;prefs.times=[0,1,2,3].map(i=>v["t"+i]);prefs.setupComplete=true;save();say("設定已更新。");});}
+function settings(){
+ dialog("飲食與提醒設定",[
+  ["hard","不能吃／過敏原（用逗號分隔，可留空）",prefs.hard.join("、")],
+  ["disliked","討厭的食物（可留空）",prefs.disliked.join("、")],
+  ["liked","喜歡的口味／料理（可留空）",prefs.liked.join("、")],
+  ["budget","每餐預算 NT$（大於 0）",prefs.budget,"number"],
+  ["active","開啟主動詢問",prefs.active,"checkbox"],
+  ...prefs.times.map((t,i)=>["t"+i,["早餐","午餐","晚餐","宵夜"][i]+"時間",t,"time"])
+ ],v=>{
+  const times=[0,1,2,3].map(i=>v["t"+i]);
+  const error=validateSettings(v.budget,times);
+  if(error)throw Error(error);
+  const split=t=>t.split(/[、,，]/).map(x=>x.trim()).filter(Boolean);
+  prefs.hard=split(v.hard);prefs.disliked=split(v.disliked);prefs.liked=split(v.liked);
+  prefs.budget=Number(v.budget);prefs.active=v.active;prefs.times=times;
+  delete prefs.quietStart;delete prefs.quietEnd;
+  prefs.setupComplete=true;save();say("設定已更新。");
+ });
+}
 document.querySelector("#settings").onclick=settings;
 async function search(text){
  let intent=intentOf(text);
@@ -126,8 +144,8 @@ function check(){
  updateContext();
  const now=new Date();
  const hh=String(now.getHours()).padStart(2,"0")+":"+String(now.getMinutes()).padStart(2,"0");
- if(!prefs.active||inQuietTime(hh,prefs.quietStart,prefs.quietEnd))return;
- let decision=reminderDecision({now,times:prefs.times,closed:prefs.closed,active:prefs.active,quietStart:prefs.quietStart,quietEnd:prefs.quietEnd,events:prefs.events,seen:prefs.seen,home:distanceMeters(coords,prefs.home)<200,rain:weather.includes("雨")});
+ if(!prefs.active)return;
+ let decision=reminderDecision({now,times:prefs.times,closed:prefs.closed,active:prefs.active,events:prefs.events,seen:prefs.seen,home:distanceMeters(coords,prefs.home)<200,rain:weather.includes("雨")});
  if(decision?.type!=="social"&&prefs.pending&&!prefs.closed[prefs.pending.key])decision={type:"meal",...prefs.pending,context:distanceMeters(coords,prefs.home)<200&&weather.includes("雨")?"下雨且在家":"尚未確認用餐"};
  if(!decision)return;
  if(decision.type==="social"){
@@ -147,7 +165,7 @@ function check(){
 }
 const greetingNow=new Date();
 const greetingTime=String(greetingNow.getHours()).padStart(2,"0")+":"+String(greetingNow.getMinutes()).padStart(2,"0");
-say(mealGreeting(greetingNow,Boolean(prefs.closed[mealWindow(greetingNow,prefs.times)?.key]),!prefs.active||inQuietTime(greetingTime,prefs.quietStart,prefs.quietEnd)));
+say(mealGreeting(greetingNow,Boolean(prefs.closed[mealWindow(greetingNow,prefs.times)?.key]),!prefs.active));
 
 choices([["推薦前三名",()=>send("推薦")],["飲食設定",settings],["行事曆／住家",contextSettings],["訂餐請求",history]]);
 if(!prefs.setupComplete){settings();}

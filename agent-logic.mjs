@@ -93,7 +93,7 @@ export function parseCalendar(ics){
 export function reminderDecision({now,times,closed,active,quietStart,quietEnd,events=[],seen={},home=false,rain=false}){
  if(!active)return null;
  const hh=String(now.getHours()).padStart(2,"0")+":"+String(now.getMinutes()).padStart(2,"0");
- if(inQuietTime(hh,quietStart,quietEnd))return null;
+ if(quietStart&&quietEnd&&inQuietTime(hh,quietStart,quietEnd))return null;
  const event=events.find(e=>!seen[e.id]&&new Date(e.start)-now<=60*60000&&new Date(e.start)-now>=-30*60000);
  if(event)return {type:"social",key:event.id};
  const meal=mealWindow(now,times);
@@ -105,4 +105,11 @@ export function mealGreeting(now,alreadyAte=false,quiet=false){
  const hour=now.getHours();
  const greeting=hour<6?"凌晨好":hour<12?"早安":hour<18?"下午好":"晚上好";
  return "寶寶"+greeting+"，"+(alreadyAte||quiet?"今天過得好嗎？":"想吃些甚麼嗎？");
+}
+
+export function validateSettings(budget,times){
+ if(!Number.isFinite(Number(budget))||Number(budget)<=0||!Number.isInteger(Number(budget)))return "預算請輸入大於 0 的整數。";
+ if(times.length!==4||times.some(t=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))return "請填寫有效的用餐時間。";
+ if(new Set(times).size!==times.length)return "各餐時間不可重複。";
+ return "";
 }

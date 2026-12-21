@@ -86,3 +86,14 @@ test("default ranking uses ratings, distance and preferences while excluding kno
  assert.deepEqual(ranked.map(s=>s.name),["日式店","麵店"]);
 });
 
+
+import {validateSettings} from "../agent-logic.mjs";
+test("settings reject invalid budgets and duplicate meal times",()=>{
+ const times=["08:00","12:00","18:00","22:00"];
+ assert.equal(validateSettings("200",times),"");
+ assert.ok(validateSettings("",times));
+ assert.ok(validateSettings("-1",times));
+ assert.ok(validateSettings("2.5",times));
+ assert.ok(validateSettings("200",["08:00","08:00","18:00","22:00"]));
+ assert.ok(validateSettings("200",["25:00","12:00","18:00","22:00"]));
+});
