@@ -2,7 +2,7 @@ import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationError
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,quietStart:"22:00",quietEnd:"08:00",times:["08:00","12:00","18:00","22:00"],budget:200,records:[],closed:{}};
-let coords=null,weather="天氣取得中",lastIntent={},lastShops=[],selected=null,lastCheck=0,home=false,place="";
+let coords=null,weather="天氣取得中",lastIntent={},lastShops=[],selected=null,lastCheck=0,home=false,place="",providerStatus="",shopCache=null;
 prefs.liked ||= [];prefs.disliked ||= [];prefs.closed ||= {};prefs.events ||= [];prefs.seen ||= {};
 const save=()=>localStorage.setItem("pfa-agent",JSON.stringify(prefs));
 function say(text,mine=false){const el=document.createElement("div");el.className="bubble"+(mine?" mine":"");el.textContent=text;thread.append(el);thread.scrollTop=thread.scrollHeight;}
@@ -10,7 +10,7 @@ function button(label,fn,parent=quick){const b=document.createElement("button");
 function choices(items){quick.replaceChildren();for(const [label,fn] of items)button(label,fn);}
 function updateContext(){
  const position=coords?(place?place+" · ":"")+coords.lat.toFixed(5)+", "+coords.lon.toFixed(5):"尚未定位";
- context.textContent=new Date().toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit"})+" · "+position+" · "+weather;
+ context.textContent=new Date().toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit"})+" · "+position+" · "+weather+(providerStatus?" · "+providerStatus:"");
 }
 let locationAttempt=0;
 async function locate(){
@@ -22,6 +22,7 @@ async function locate(){
   if(attempt!==locationAttempt)return;
   coords={lat:p.coords.latitude,lon:p.coords.longitude};place="";weather="正在取得天氣";updateContext();
   const current={...coords};
+  loadShops(current).catch(()=>{});
   const weatherTask=async()=>{
    try{
     const q=new URLSearchParams({latitude:current.lat,longitude:current.lon,current:"temperature_2m,weather_code"});
@@ -133,18 +134,17 @@ async function search(text){
  lastIntent=intent;
  if(!coords){say("請先完成定位，我才能查附近店家。");manual();return;}
  try{
-  const r=await fetch("/api/shops?"+new URLSearchParams(coords));if(!r.ok)throw Error();
-  const data=await r.json();lastShops=rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,prefs);
+  const data=await loadShops(coords);if(data.sources?.uberEats==="not_configured")say("Uber Eats 尚未設定授權資料來源。");else if(data.sources?.uberEats==="unavailable")say("Uber Eats 資料暫時無法取得。");if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");lastShops=rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,prefs);
   if(!lastShops.length){say("附近目前沒有查到符合「"+(intent.query||intent.category||intent.brand||"需求")+"」的營業店家。可以換個品項或調整預算再試。");return;}
   say((general?"依距離、評價與已知偏好推薦前三名。": "附近較符合需求的店家如下。")+"品項、成分與完整價格仍需確認。");
   const recent=prefs.records.find(r=>r.feedback);if(recent?.feedback.detail?.includes("甜"))say("上次回饋提到甜度，本次可優先選無糖或低糖。");
   lastShops.forEach((s,i)=>{
    const el=document.createElement("article");el.className="option";const title=document.createElement("strong");title.textContent=["① ","② ","③ "][i]+s.name;el.append(title);
-   const info=document.createElement("p");info.textContent=[...(s.cuisines||[]).slice(0,2),s.distanceKm==null?"距離未知":s.distanceKm+" km",s.rating==null?"評分未知":"評分 "+s.rating,s.deliveryFee==null?"外送費未知":"外送費 NT$ "+s.deliveryFee].join(" · ");el.append(info);
+   const info=document.createElement("p");info.textContent=[s.channel,...(s.cuisines||[]).slice(0,2),s.distanceKm==null?"距離未知":s.distanceKm+" km",s.rating==null?"評分未知":"評分 "+s.rating,s.deliveryFee==null?"外送費未知":"外送費 NT$ "+s.deliveryFee].filter(Boolean).join(" · ");el.append(info);
    if(prefs.hard.length){const warn=document.createElement("p");warn.textContent="成分未驗證，請先確認過敏原與禁忌。";el.append(warn);}
    button("選這家",()=>{if(prefs.hard.length&&!window.confirm("請先確認店家餐點不含你的禁忌與過敏原。已確認？"))return;selected=s;say("選擇了 "+s.name+"。請填入已確認的品項與價格。");draft();},el);thread.append(el);
   });thread.scrollTop=thread.scrollHeight;
- }catch{say("目前無法取得 Foodpanda 即時店家資料，請稍後重試。");}
+ }catch{say("目前無法取得外送店家資料，請稍後重試。");}
 }
 function draft(){if(!selected)return;
  dialog("最後確認 · "+selected.name,[["item","品項與數量",""],["custom","客製需求",""],["total","含費用預估總價","","number"],["payment","付款方式",""],["address","本次外送門牌與樓層",""]],v=>{
@@ -218,4 +218,16 @@ async function refreshWeather(){
   if(!r.ok)throw Error();const d=(await r.json()).current;
   weather=(d.weather_code>=51?"雨雪":d.weather_code===0?"晴":"多雲")+" "+d.temperature_2m+"°C";
  }catch{weather="天氣暫時無法取得";}updateContext();
+}
+
+async function loadShops(location){
+ const key=location.lat+","+location.lon;
+ if(shopCache?.key===key&&Date.now()-shopCache.at<60000)return shopCache.data;
+ const r=await fetch("/api/shops?"+new URLSearchParams(location),{signal:AbortSignal.timeout(15000)});
+ if(!r.ok)throw Error("店家來源無法使用");
+ const data=await r.json();
+ shopCache={key,at:Date.now(),data};
+ const label=x=>x==="connected"?"已連線":x==="not_configured"?"未設定":"暫不可用";
+ providerStatus="Foodpanda "+label(data.sources?.foodpanda)+" / Uber Eats "+label(data.sources?.uberEats);
+ updateContext();return data;
 }

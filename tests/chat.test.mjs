@@ -18,7 +18,7 @@ test("coordinates and local interpretation",async()=>{
   assert.equal((await interpret("想吃麵","")).model,"local");
 });
 test("HTTP endpoints return real adapter results and reject missing coordinates",async()=>{
-  const server=createApp({nearby:async()=>({shops:[{name:"測試店"}]})});
+  const server=createApp({nearby:async()=>({shops:[{name:"測試店",cuisines:[],isDeliveryAvailable:true}]})});
   await new Promise(r=>server.listen(0,"127.0.0.1",r));
   try{
     const base="http://127.0.0.1:"+server.address().port;
@@ -27,3 +27,4 @@ test("HTTP endpoints return real adapter results and reject missing coordinates"
     assert.equal((await (await fetch(base+"/api/shops?lat=25&lon=121")).json()).shops[0].name,"測試店");
   }finally{await new Promise(r=>server.close(r));}
 });
+

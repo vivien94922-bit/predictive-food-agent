@@ -41,3 +41,33 @@ node --test tests/*.test.mjs
 每 30 分鐘在開啟的頁面檢查天氣與用餐情境。接近設定餐時會提出猜測，下雨且距住家約 200 公尺內時會說明情境。提醒後會持續等待該餐的「我已經用餐過」確認，並遵守勿擾設定。歷史不足時依餐時提供猜測。關閉頁面後的檢查、手機背景通知與行事曆持續同步需要原生行動端或後端服務，尚未串接。
 
 設定介面提供主動詢問勾選開關、預算及四餐時間驗證。系統不需要設定勿擾時段。
+
+## 雙平台資料來源
+
+定位後先查詢 /api/shops。providers.mjs 合併 Foodpanda 現有店家查詢與 Uber Eats 授權資料閘道，個別回報 connected、not_configured 或 unavailable。介面顯示來源與連線狀態。查詢結果短暫快取 60 秒。
+
+Foodpanda 既有來源是平台網站使用的店家列表，並非正式合作 API。正式合作介面主要供合作商管理店家與訂單。Uber Eats 亦有合作範圍及權限要求，不能假設可搜尋所有消費者店家。兩者的菜單、價格與下單權限須分別確認。
+
+若團隊取得合法授權的 Uber Eats 資料服務，可設定 UBER_EATS_DATA_URL 為團隊 HTTPS 閘道網址，選用 UBER_EATS_DATA_TOKEN。閘道接收 lat、lon 查詢參數，回傳下列格式。未設定時介面顯示未設定，系統不產生假店家。此閘道為本專案約定的介面，需由取得平台授權的團隊實作。
+
+```json
+{
+  "fetchedAt": "來源查詢時間 ISO 8601",
+  "shops": [{
+    "code": "平台店家 ID",
+    "name": "店家名稱",
+    "cuisines": ["料理類別"],
+    "distanceKm": null,
+    "rating": null,
+    "deliveryFee": null,
+    "minOrderAmount": null,
+    "isDeliveryAvailable": true,
+    "isTemporaryClosed": false,
+    "url": null
+  }]
+}
+```
+
+來源文件
+- https://developer.foodpanda.com/en/documentation/introduction
+- https://developer.uber.com/docs/eats/introduction

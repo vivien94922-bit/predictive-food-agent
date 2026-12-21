@@ -1,3 +1,4 @@
+import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
@@ -31,7 +32,7 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
       if(req.method==="GET"&&url.pathname==="/api/shops"){
         const lat=Number(url.searchParams.get("lat")),lon=Number(url.searchParams.get("lon"));
         if(!url.searchParams.has("lat")||!url.searchParams.has("lon")||!validCoordinates(lat,lon))return send(400,{error:"位置格式錯誤"});
-        return send(200,await nearby(lat,lon));
+        return send(200,await collectProviders(lat,lon,{foodpanda:nearby}));
       }
       if(req.method==="POST"&&url.pathname==="/api/interpret"){
         let body="";for await(const chunk of req){body+=chunk;if(body.length>4000)return send(413,{error:"內容過長"});}
