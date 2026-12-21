@@ -174,6 +174,10 @@ export function platformShopLink(shop){
  }catch{}
  return shop.channel==="Uber Eats"?"https://www.ubereats.com/tw":"https://www.foodpanda.com.tw/";
 }
+export function publicReferenceChoices(items){
+ return (Array.isArray(items)?items:[]).filter(i=>i&&typeof i.name==="string"&&
+  Number.isFinite(i.price)&&i.price>0&&typeof i.source==="string"&&i.source.startsWith("https://")).slice(0,3);
+}
 
 export function formatDeliveryAddress(address,floor=""){
  const base=String(address||"").trim(),detail=String(floor||"").trim();

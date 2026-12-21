@@ -2,6 +2,7 @@ import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationError
 import {menuSearchSuggestions} from "./agent-logic.mjs";
 import {verifiedShopChoices} from "./agent-logic.mjs";
 import {platformShopLink} from "./agent-logic.mjs";
+import {publicReferenceChoices} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,records:[],closed:{}};
@@ -192,7 +193,7 @@ async function draft(){
  const labels=options.map(i=>i.name+" · NT$ "+i.price);
  const floor=prefs.deliveryFloorAddress===currentAddress?(prefs.deliveryFloor||""):"";
  if(!options.length){
-  say("寶寶，目前無法驗證這家店在外送平台販售的品項與價格，暫時無法推薦。");
+  say("寶寶，我先幫你找這家店的公開菜單參考。外送供應與價格需要在平台確認。");
   showPublicReferences(shop);
   choices([["開啟外送平台",()=>window.open(platformShopLink(shop),"_blank","noopener,noreferrer")],["重新查詢",draft]]);
   return;
@@ -232,7 +233,7 @@ function showPublicReferences(shop){
  addLink("外送平台店家",platformShopLink(shop));
  addLink("Google 菜單搜尋","https://www.google.com/search?q="+encodeURIComponent(shop.name+" 菜單 價格"));
  const result=document.createElement("div");
- const b=document.createElement("button");b.type="button";b.textContent="AI 查詢公開菜單";
+ const b=document.createElement("button");b.type="button";b.textContent="重新查詢公開菜單";
  b.onclick=async()=>{
   b.disabled=true;result.textContent="正在查詢公開菜單…";
   try{
@@ -243,14 +244,15 @@ function showPublicReferences(shop){
     result.textContent=data.status==="not_configured"?"尚未設定 AI 金鑰，可使用 Google 搜尋。":"目前無法取得有來源的公開價格。";return;
    }
    const stamp=document.createElement("p");stamp.textContent="查詢時間 "+new Date().toLocaleString("zh-TW")+" · 公開參考價";result.append(stamp);
-   for(const item of data.items.slice(0,3)){
-    const line=document.createElement("p");line.textContent=item.name+" · NT$ "+item.price+" · ";
+   for(const [index,item] of publicReferenceChoices(data.items).entries()){
+    const line=document.createElement("p");line.textContent=["① ","② ","③ "][index]+item.name+" · NT$ "+item.price+"（公開參考，外送可售未確認） · ";
     const source=document.createElement("a");source.textContent="來源";source.href=item.source;source.target="_blank";source.rel="noopener noreferrer";line.append(source);result.append(line);
    }
   }catch{result.textContent="公開菜單查詢失敗，可使用 Google 搜尋。";}
   finally{b.disabled=false;}
  };
  card.append(title,note,links,b,result);thread.append(card);thread.scrollTop=thread.scrollHeight;
+ b.click();
 }
 function publicMenuLookup(shop,controls,form){
  const section=document.createElement("section"),status=document.createElement("p");

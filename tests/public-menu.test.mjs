@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {lookupPublicMenu} from "../src/public-menu.mjs";
+import {publicReferenceChoices} from "../agent-logic.mjs";
+
+test("公開參考最多顯示三項並保留來源",()=>{
+ const items=Array.from({length:5},(_,i)=>({name:"品項"+i,price:10+i,source:"https://example.com/"+i}));
+ assert.equal(publicReferenceChoices([...items,{name:"未知",price:10}]).length,3);
+ assert.deepEqual(publicReferenceChoices([{name:"無來源",price:10}]),[]);
+});
 
 test("未設定模型時不產生價格",async()=>{
  assert.deepEqual(await lookupPublicMenu("測試店",{key:""}),{status:"not_configured",items:[]});
