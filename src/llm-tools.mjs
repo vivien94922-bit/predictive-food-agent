@@ -1,4 +1,9 @@
+import {interpretGemini} from "./gemini.mjs";
+
 export async function interpretWithTool(text,{key=process.env.OPENAI_API_KEY,request=fetch}={}){
+ if(process.env.GEMINI_API_KEY){
+  const {query}=await interpretGemini(text,{request});return {query};
+ }
  if(!key)return null;
  const response=await request("https://api.openai.com/v1/chat/completions",{
   method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},

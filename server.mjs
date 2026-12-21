@@ -2,6 +2,7 @@ import {searchMenus} from "./menu-service.mjs";
 import {runAgent} from "./src/agent.mjs";
 import {lookupPublicMenu} from "./src/public-menu.mjs";
 import {formatManualAddress,normalizeAddressResults} from "./src/address.mjs";
+import {interpretGemini} from "./src/gemini.mjs";
 import {createOrderService} from "./order-service.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
@@ -15,6 +16,9 @@ export function validCoordinates(lat, lon) {
 }
 export async function interpret(text, key=process.env.OPENAI_API_KEY) {
   const fallback=parseRequest(text);
+  if(process.env.GEMINI_API_KEY){
+    try{return await interpretGemini(text);}catch{return {...fallback,model:"local"};}
+  }
   if(!key)return {...fallback,model:"local"};
   try {
     const res=await fetch("https://api.openai.com/v1/chat/completions",{

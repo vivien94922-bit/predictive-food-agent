@@ -1,4 +1,9 @@
+import {geminiPublicMenu} from "./gemini.mjs";
+
 export async function lookupPublicMenu(shop,{key=process.env.OPENAI_API_KEY,request=fetch}={}){
+ if(process.env.GEMINI_API_KEY){
+  try{return await geminiPublicMenu(shop,{request});}catch{return {status:"model_unavailable",items:[]};}
+ }
  if(!key)return {status:"not_configured",items:[]};
  let response;
  try{response=await request("https://api.openai.com/v1/responses",{

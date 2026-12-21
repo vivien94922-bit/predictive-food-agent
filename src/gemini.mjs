@@ -1,0 +1,38 @@
+export async function geminiContent(prompt,{key=process.env.GEMINI_API_KEY,request=fetch,grounded=false}={}){
+ if(!key)throw Error("尚未設定 Gemini API 金鑰");
+ const model=process.env.GEMINI_MODEL||"gemini-2.5-flash";
+ const body={contents:[{role:"user",parts:[{text:prompt}]}]};
+ if(grounded)body.tools=[{google_search:{}}];
+ else body.generationConfig={responseMimeType:"application/json"};
+ const response=await request("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
+  method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},
+  body:JSON.stringify(body),signal:AbortSignal.timeout(grounded?45000:15000)
+ });
+ if(!response.ok)throw Error("Gemini 查詢失敗");
+ const data=await response.json();
+ const candidate=data.candidates?.[0];
+ return {text:(candidate?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join(""),
+  grounding:candidate?.groundingMetadata||{}};
+}
+
+export async function interpretGemini(text,options={}){
+ const result=await geminiContent("理解繁體中文飲食需求，口渴代表找飲料。保留明確品牌及品項。"+
+  "回傳 JSON {query:string,budget:number|null}，一般正餐或非飲食問題 query 為空。不可編造資料。\n"+text,options);
+ const obj=JSON.parse(result.text);
+ if(typeof obj.query!=="string"||!(obj.budget==null||Number.isFinite(obj.budget)&&obj.budget>0))throw Error("Gemini 回應格式錯誤");
+ return {query:obj.query.slice(0,80),budget:obj.budget??null,model:"gemini"};
+}
+
+export async function geminiPublicMenu(shop,options={}){
+ const result=await geminiContent("搜尋台灣店家「"+shop+"」公開菜單。只列可找到來源的品項與新台幣參考價。"+
+  '回傳 JSON 陣列，每項含 name、price。找不到此分店價格回傳 []。不可宣稱為外送即時價。',{...options,grounded:true});
+ let rows;try{rows=JSON.parse(result.text.replace(/^```(?:json)?\s*|\s*```$/g,""));}catch{return {status:"no_results",items:[]};}
+ const chunks=result.grounding.groundingChunks||[],supports=result.grounding.groundingSupports||[];
+ const items=(Array.isArray(rows)?rows:[]).flatMap(row=>{
+  if(typeof row.name!=="string"||!Number.isFinite(row.price)||row.price<=0)return [];
+  const support=supports.find(s=>s.segment?.text?.includes(row.name));
+  const source=support?.groundingChunkIndices?.map(i=>chunks[i]?.web?.uri).find(u=>typeof u==="string"&&u.startsWith("https://"));
+  return source?[{name:row.name,price:row.price,source}]:[];
+ }).slice(0,3);
+ return {status:items.length?"found":"no_results",items};
+}
