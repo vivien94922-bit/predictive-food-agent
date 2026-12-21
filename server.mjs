@@ -32,6 +32,7 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="GET"&&url.pathname.startsWith("/api/quotes/")){try{return send(200,orders.getQuote(decodeURIComponent(url.pathname.slice(12))));}catch(e){return send(400,{error:e.message});}}
       if(req.method==="GET"&&url.pathname==="/api/orders/capabilities")return send(200,orders.capabilities());
       if(req.method==="GET"&&url.pathname.startsWith("/api/orders/")){
         try{return send(200,await orders.status(decodeURIComponent(url.pathname.slice(12))));}
@@ -78,6 +79,7 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   createApp().listen(Number(process.env.PORT||3000),"127.0.0.1",()=>console.log("食刻 http://127.0.0.1:"+(process.env.PORT||3000)));
 }
+
 
 
 

@@ -189,17 +189,7 @@ async function prepareQuote(shop,v,mode){
  try{
   const q=await postOrder("/api/quotes",{channel:shop.channel,shopCode:shop.code,shop:shop.name,
    item:v.item,quantity:Number(v.quantity),payment:v.payment,address:v.address,mode});
-  say((mode==="simulation"?"模擬報價":"正式報價")+"：\n"+q.shop+" · "+q.item+" × "+q.quantity+
-   "\n總額 NT$ "+q.total+" · "+q.payment+"\n地址："+q.address);
-  choices([["確認"+(mode==="simulation"?"模擬":"正式")+"訂購",async()=>{
-   if(!window.confirm("確認以上品項、總額、地址與付款方式？"+(mode==="simulation"?" 此為測試，不會扣款。":" 將送出正式訂單。")))return;
-   try{
-    const order=await postOrder("/api/orders",{quoteId:q.id,confirmed:true});
-    prefs.records.unshift({...order,orderId:order.id});save();
-    say((mode==="simulation"?"模擬訂單已建立。":"平台已確認訂單。")+"目前狀態："+order.status);
-    choices([["更新訂單狀態",()=>track(order.id)],["留下回饋",feedback]]); watchOrder(order.id,order.status);
-   }catch(e){say("送單結果待確認："+e.message+"。請勿重複下單，先核對平台紀錄。");}
-  }],["取消",()=>{choices([]);say("已取消，未送單。");}]]);
+  presentQuote(q,mode);
  }catch(e){say("無法取得報價："+e.message);}
 }
 async function track(id){
@@ -267,8 +257,8 @@ const greetingTime=String(greetingNow.getHours()).padStart(2,"0")+":"+String(gre
 say(mealGreeting(greetingNow,Boolean(prefs.closed[mealWindow(greetingNow,prefs.times)?.key]),!prefs.active));
 
 choices([["推薦前三名",()=>send("推薦")],["飲食設定",settings],["行事曆／住家",contextSettings],["訂餐請求",history]]);
-if(!prefs.setupComplete){settings();}
-locate();check();setInterval(async()=>{await refreshWeather();check();},1800000);
+if(!prefs.setupComplete&&!new URLSearchParams(location.search).has("quote")){settings();}
+if(new URLSearchParams(location.search).has("quote")){openQuoteReview();}else{locate();check();setInterval(async()=>{await refreshWeather();check();},1800000);}
 
 async function refreshWeather(){
  if(!coords)return;
@@ -360,3 +350,26 @@ function renderMenuChoices(items){
 
 
 
+
+function presentQuote(q,mode){
+  say((mode==="simulation"?"模擬報價":"正式報價")+"：\n"+q.shop+" · "+q.item+" × "+q.quantity+
+   "\n總額 NT$ "+q.total+" · "+q.payment+"\n地址："+q.address);
+  choices([["確認"+(mode==="simulation"?"模擬":"正式")+"訂購",async()=>{
+   if(!window.confirm("確認以上品項、總額、地址與付款方式？"+(mode==="simulation"?" 此為測試，不會扣款。":" 將送出正式訂單。")))return;
+   try{
+    const order=await postOrder("/api/orders",{quoteId:q.id,confirmed:true});
+    prefs.records.unshift({...order,orderId:order.id});save();
+    say((mode==="simulation"?"模擬訂單已建立。":"平台已確認訂單。")+"目前狀態："+order.status);
+    choices([["更新訂單狀態",()=>track(order.id)],["留下回饋",feedback]]); watchOrder(order.id,order.status);
+   }catch(e){say("送單結果待確認："+e.message+"。請勿重複下單，先核對平台紀錄。");}
+  }],["取消",()=>{choices([]);say("已取消，未送單。");}]]);
+
+}
+
+async function openQuoteReview(){
+ const id=new URLSearchParams(location.search).get("quote");
+ try{const r=await fetch("/api/quotes/"+encodeURIComponent(id));const q=await r.json();
+  if(!r.ok||q.submitted||q.mode!=="live")throw Error("報價已失效或已送出");
+  presentQuote(q,q.mode);
+ }catch(e){say(e.message||"無法取得報價");}
+}

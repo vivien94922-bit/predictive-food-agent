@@ -59,6 +59,8 @@ export function createOrderService({config=process.env,request=fetch,clock=Date.
   }
   return publicOrder(o);
  }
- return {quote,submit,status,capabilities:()=>({foodpanda:enabled("foodpanda"),"Uber Eats":enabled("Uber Eats")})};
+ function getQuote(id){const q=quotes.get(id);if(!q||q.expiresAt<=clock())throw Error("報價不存在或已過期");return {id:q.id,channel:q.channel,shop:q.shop,item:q.item,quantity:q.quantity,address:q.address,payment:q.payment,mode:q.mode,total:q.total,expiresAt:q.expiresAt,submitted:orders.has(id)};}
+ return {quote,submit,status,getQuote,capabilities:()=>({foodpanda:enabled("foodpanda"),"Uber Eats":enabled("Uber Eats")})};
 }
+
 

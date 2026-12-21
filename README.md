@@ -93,3 +93,27 @@ price 為品項價格，完整配送費用仍須在訂餐報價階段確認。�
 ## 正式訂餐地址
 
 訂餐視窗從目前定位的反向地理查詢結果帶入地址。定位無法辨識樓層，請補填樓層／房號；可勾選僅在本機記住該地址的樓層。地址應在送出前核對。正式下單需要已核准的平台授權閘道與菜單來源。介面不提供模擬訂購。測試服務的模擬模式預設關閉，僅測試時透過 ENABLE_ORDER_SIMULATION=1 啟用。
+
+## Muse 工具橋接
+
+muse-bridge.mjs 提供 MCP stdio JSON-RPC 工具。先在本機執行 node server.mjs。支援 MCP stdio 的客戶端可啟動 node muse-bridge.mjs，預設連線 http://127.0.0.1:3000。可用 FOOD_AGENT_URL 指定同一台主機上的服務位址。
+
+工具 find_shops 查店，find_items 搜尋授權菜單，prepare_order 取得正式報價與確認連結，order_status 查訂單狀態。prepare_order 不會送單。使用者開啟連結後在飯糰助理核對總價、地址及付款方式，再按正式訂購。
+
+一般 MCP 用戶端設定範例，路徑請換成實際位置。
+
+~~~json
+{
+  "mcpServers": {
+    "food-agent": {
+      "command": "node",
+      "args": ["C:/Users/willy/OneDrive/桌面/系統分析/muse-bridge.mjs"],
+      "env": {"FOOD_AGENT_URL": "http://127.0.0.1:3000"}
+    }
+  }
+}
+~~~
+
+尚未確認 Muse Space 支援本機 stdio MCP。若 Muse 在雲端執行，無法直接存取你的 localhost，需平台支援的遠端連接方式與具身分驗證的部署。請勿直接公開目前無登入保護的本機服務。即使工具可連線，正式訂餐仍須設定已核准的菜單與訂餐閘道。
+
+可執行 node --test tests/*.test.mjs 驗證橋接工具不包含送單工具，並驗證報價確認流程。
