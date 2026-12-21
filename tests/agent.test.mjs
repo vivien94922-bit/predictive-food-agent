@@ -144,3 +144,11 @@ test("delivery address includes optional floor without duplication",()=>{
  assert.equal(formatDeliveryAddress("中原路 10 號 3樓","3樓"),"中原路 10 號 3樓");
  assert.equal(formatDeliveryAddress("中原路 10 號"),"中原路 10 號");
 });
+
+test("一般品項提供多種料理與飲料搜尋選項",()=>{
+ const options=foodChoiceOptions();
+ assert.ok(options.length>=40);
+ assert.equal(new Set(options.map(x=>x.label)).size,options.length);
+ for(const name of ["水餃","豆花","珍珠奶茶","咖哩飯","小薯"])
+  assert.ok(options.some(x=>x.label===name&&x.query===name));
+});

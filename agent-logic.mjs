@@ -127,7 +127,15 @@ export function mealTimeOptions(current){
 export function foodChoiceOptions(intent={}){
  const brands={"麥當勞":["小薯","麥香雞","雞塊","玉米湯"],"星巴克":["拿鐵","美式咖啡","蛋糕"],"摩斯漢堡":["摩斯漢堡","薯條","紅茶"]};
  const categories={"甜點":["蛋糕","布丁","泡芙","冰淇淋"],"飲料":["紅茶","奶茶","咖啡","果汁"],"咖哩":["咖哩飯","咖哩麵"],"早餐":["飯糰","蛋餅","吐司"],"麵":["牛肉麵","拉麵","湯麵"],"飯":["雞肉飯","便當","丼飯"],"火鍋":["火鍋","涮涮鍋"]};
- const items=intent.brand?(brands[intent.brand]||[]):(categories[intent.category]||["小薯","咖哩飯","紅茶","蛋糕"]);
+ const popularChoices=[
+  "飯糰","蛋餅","吐司","三明治","蘿蔔糕","燒餅油條","漢堡",
+  "雞肉便當","排骨便當","咖哩飯","滷肉飯","牛丼","焗烤飯","壽司",
+  "牛肉麵","拉麵","乾麵","水餃","鍋貼","義大利麵","火鍋",
+  "小薯","雞塊","鹽酥雞","地瓜球","炸雞","蔥油餅","滷味",
+  "蛋糕","布丁","泡芙","冰淇淋","豆花","鬆餅","芋圓","水果",
+  "紅茶","奶茶","珍珠奶茶","綠茶","拿鐵","美式咖啡","果汁","豆漿"
+ ];
+ const items=intent.brand?(brands[intent.brand]||[]):(categories[intent.category]||popularChoices);
  return items.map(name=>({label:name,query:intent.brand&&name!==intent.brand?intent.brand+" "+name:name}));
 }
 
