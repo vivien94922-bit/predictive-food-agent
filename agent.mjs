@@ -1,4 +1,4 @@
-import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,validateSettings,mealTimeOptions,foodChoiceOptions} from "./agent-logic.mjs";
+import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,validateSettings,mealTimeOptions,foodChoiceOptions,simulationMenuOptions} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,quietStart:"22:00",quietEnd:"08:00",times:["08:00","12:00","18:00","22:00"],budget:200,records:[],closed:{}};
@@ -54,7 +54,7 @@ document.querySelector("#locate").onclick=locate;
 function dialog(title,fields,onSubmit){
  const d=document.createElement("dialog"),form=document.createElement("form");const h=document.createElement("h2");h.textContent=title;d.append(h);d.append(form);
  const controls={};
- for(const [key,label,value,type="text"] of fields){const l=document.createElement("label");l.textContent=label;const el=document.createElement("input");el.type=type;if(type==="checkbox"){el.checked=Boolean(value);}if(type==="number")el.step="any";el.value=value??"";el.required=type!=="checkbox"&&!["hard","custom","disliked","liked"].includes(key);l.append(el);form.append(l);controls[key]=el;}
+ for(const [key,label,value,type="text",options=[]] of fields){const l=document.createElement("label");l.textContent=label;const el=document.createElement(type==="select"?"select":"input");if(type==="select"){for(const option of options){const o=document.createElement("option");o.value=option;o.textContent=option||"請選擇品項";el.append(o);}}else{el.type=type;}if(type==="checkbox"){el.checked=Boolean(value);}if(type==="number")el.step="any";el.value=value??"";el.required=type!=="checkbox"&&!["hard","custom","disliked","liked"].includes(key);l.append(el);form.append(l);controls[key]=el;}
  const actions=document.createElement("div");actions.className="actions";form.append(actions);
  const submit=document.createElement("button");submit.type="submit";submit.textContent="確認";actions.append(submit);
  button("取消",()=>d.close(),actions);
@@ -161,8 +161,22 @@ async function draft(){
  try{capabilities=await (await fetch("/api/orders/capabilities")).json();}catch{}
  const live=capabilities[shop.channel]===true;
  say(live?"此通路已設定正式閘道，請填寫需求取得報價。":"此通路尚未授權下單。你可體驗明確標示的模擬訂單。");
+ let options=[];
+ if(live){
+  if(shop.itemName)options=[shop.itemName];
+  else {
+   try{
+    const result=await postOrder("/api/menu/search",{...coords,query:shop.name,popular:false,budget:prefs.budget,hard:prefs.hard,disliked:prefs.disliked});
+    options=result.items.filter(i=>i.shopCode===shop.code&&i.channel===shop.channel).map(i=>i.name);
+   }catch{}
+  }
+  if(!options.length){say("此店家尚無可驗證的菜單，暫時無法取得正式報價。");return;}
+ }else{
+  options=simulationMenuOptions(shop.name,shop.itemName||"");
+ }
  dialog(live?"取得正式報價 · "+shop.name:"模擬訂餐 · "+shop.name,[
-  ["item","品項，例如小薯",shop.itemName||""],["quantity","數量 1–20","1","number"],
+  ["item",live?"選擇平台品項":"選擇測試品項（模擬）",shop.itemName||"","select",["",...new Set(options)]],
+  ["quantity","數量 1–20","1","number"],
   ["payment","付款方式",""],["address","本次外送地址與樓層",""]
  ],v=>prepareQuote(shop,v,live?"live":"simulation"));
 }
@@ -336,3 +350,5 @@ function renderMenuChoices(items){
   };root.append(b);
  });
 }
+
+

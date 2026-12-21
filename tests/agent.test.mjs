@@ -131,3 +131,9 @@ test("selectable suggestions respect explicit brand and category",()=>{
  assert.deepEqual(foodChoiceOptions({category:"甜點"}).map(x=>x.label),["蛋糕","布丁","泡芙","冰淇淋"]);
  assert.deepEqual(foodChoiceOptions({brand:"未知品牌"}),[]);
 });
+
+import {simulationMenuOptions} from "../agent-logic.mjs";
+test("simulated order picker uses shop context and preserves selected item",()=>{
+ assert.deepEqual(simulationMenuOptions("貓芭芭甘草芭樂"),["甘草芭樂","切片芭樂","綜合水果"]);
+ assert.equal(simulationMenuOptions("麥當勞","小薯").filter(x=>x==="小薯").length,1);
+});

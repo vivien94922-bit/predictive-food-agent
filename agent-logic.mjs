@@ -130,3 +130,11 @@ export function foodChoiceOptions(intent={}){
  const items=intent.brand?(brands[intent.brand]||[]):(categories[intent.category]||["小薯","咖哩飯","紅茶","蛋糕"]);
  return items.map(name=>({label:name,query:intent.brand&&name!==intent.brand?intent.brand+" "+name:name}));
 }
+
+export function simulationMenuOptions(shopName,selectedItem=""){
+ const examples=/芭樂|水果|果汁/.test(shopName)?["甘草芭樂","切片芭樂","綜合水果"]:
+ /麥當勞/.test(shopName)?["小薯","麥香雞","雞塊"]:
+ /飲料|茶|咖啡/.test(shopName)?["紅茶","奶茶","拿鐵"]:
+ ["招牌餐點","小份餐點","飲品"];
+ return [...new Set([selectedItem,...examples].filter(Boolean))];
+}
