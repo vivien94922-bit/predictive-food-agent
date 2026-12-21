@@ -159,3 +159,9 @@ test("開場提供要與不要兩個選項",async()=>{
   {label:"要",action:"recommend"},{label:"不要",action:"decline"}
  ]);
 });
+
+test("無菜單時提供明確的搜尋參考",async()=>{
+ const {menuSearchSuggestions}=await import("../agent-logic.mjs");
+ assert.ok(menuSearchSuggestions("純i串燒販賣所").includes("雞肉串"));
+ assert.ok(menuSearchSuggestions("飲料店").includes("紅茶"));
+});

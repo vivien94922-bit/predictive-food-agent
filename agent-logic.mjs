@@ -149,6 +149,13 @@ export function simulationMenuOptions(shopName,selectedItem=""){
  ["招牌餐點","小份餐點","飲品"];
  return [...new Set([selectedItem,...examples].filter(Boolean))];
 }
+export function menuSearchSuggestions(shopName){
+ if(/串燒|燒烤|烤肉/.test(shopName))return ["雞肉串","豬肉串","烤蔬菜","烤飯糰"];
+ if(/飲料|茶|咖啡/.test(shopName))return ["紅茶","奶茶","拿鐵","果汁"];
+ if(/麵/.test(shopName))return ["牛肉麵","乾麵","湯麵"];
+ if(/飯|便當/.test(shopName))return ["雞肉飯","排骨便當","咖哩飯"];
+ return ["招牌餐點","小份餐點"];
+}
 
 export function formatDeliveryAddress(address,floor=""){
  const base=String(address||"").trim(),detail=String(floor||"").trim();

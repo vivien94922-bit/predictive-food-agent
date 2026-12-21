@@ -1,4 +1,5 @@
 import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,greetingChoices,validateSettings,mealTimeOptions,foodChoiceOptions,simulationMenuOptions,formatDeliveryAddress} from "./agent-logic.mjs";
+import {menuSearchSuggestions} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,records:[],closed:{}};
@@ -59,7 +60,7 @@ document.querySelector("#locate").onclick=locate;
 function dialog(title,fields,onSubmit){
  const d=document.createElement("dialog"),form=document.createElement("form");const h=document.createElement("h2");h.textContent=title;d.append(h);d.append(form);
  const controls={};
- for(const [key,label,value,type="text",options=[]] of fields){const l=document.createElement("label");l.textContent=label;const el=document.createElement(type==="select"?"select":"input");if(type==="select"){for(const option of options){const o=document.createElement("option");o.value=option;o.textContent=option||"請選擇品項";el.append(o);}}else{el.type=type;}if(type==="checkbox"){el.checked=Boolean(value);}if(type==="number")el.step="any";el.value=value??"";el.required=type!=="checkbox"&&!["hard","custom","disliked","liked","floor","rememberFloor"].includes(key);l.append(el);form.append(l);controls[key]=el;}
+ for(const [key,label,value,type="text",options=[]] of fields){const l=document.createElement("label");l.textContent=label;const el=document.createElement(type==="select"?"select":"input");if(type==="select"){for(const option of options){const o=document.createElement("option");o.value=option;o.textContent=option||"請選擇品項";el.append(o);}}else{el.type=type;if(options.length){const list=document.createElement("datalist");list.id="suggest-"+key;for(const value of options){const opt=document.createElement("option");opt.value=value;list.append(opt);}el.setAttribute("list",list.id);l.append(list);}}if(type==="checkbox"){el.checked=Boolean(value);}if(type==="number")el.step="any";el.value=value??"";el.required=type!=="checkbox"&&!["hard","custom","disliked","liked","floor","rememberFloor"].includes(key);l.append(el);form.append(l);controls[key]=el;}
  const actions=document.createElement("div");actions.className="actions";form.append(actions);
  const submit=document.createElement("button");submit.type="submit";submit.textContent="確認";actions.append(submit);
  button("取消",()=>d.close(),actions);
@@ -165,28 +166,41 @@ async function draft(){
  let capabilities={};
  try{capabilities=await (await fetch("/api/orders/capabilities")).json();}catch{}
  const live=capabilities[shop.channel]===true;
- if(!live)say("此通路尚未設定授權下單閘道，目前無法送出真實訂單。");
  let options=[];
- if(shop.itemName)options=[shop.itemName];
+ if(shop.itemName&&Number.isFinite(shop.itemPrice))options=[{name:shop.itemName,price:shop.itemPrice}];
  else if(coords){
   try{
    const result=await postOrder("/api/menu/search",{...coords,query:shop.name,popular:false,budget:prefs.budget,hard:prefs.hard,disliked:prefs.disliked});
-   options=result.items.filter(i=>i.shopCode===shop.code&&i.channel===shop.channel).map(i=>i.name);
+   options=result.items.filter(i=>i.shopCode===shop.code&&i.channel===shop.channel);
   }catch{}
  }
- if(!options.length){say("此店家尚無可驗證的菜單，請先連接授權菜單來源。");return;}
+ const labels=options.map(i=>i.name+" · NT$ "+i.price);
  const floor=prefs.deliveryFloorAddress===currentAddress?(prefs.deliveryFloor||""):"";
- dialog("正式訂餐確認 · "+shop.name,[
-  ["item","選擇平台品項",shop.itemName||"","select",["",...new Set(options)]],
+ if(!options.length)say("寶寶，這家店的即時菜單目前無法取得。你可以填入平台上確認的品項與價格，先整理訂餐需求。");
+ dialog("選擇餐點 · "+shop.name,[
+  ...(options.length?
+   [["item","選擇平台品項與價格","","select",["",...new Set(labels)]]]:
+   [["item","平台上確認的品項（建議僅供搜尋參考）",shop.itemName||"","text",menuSearchSuggestions(shop.name)],["price","平台顯示的品項價格 NT$","","number"]]),
   ["quantity","數量 1–20","1","number"],
   ["payment","付款方式",""],
   ["address","本次外送地址（已帶入定位，可修改）",currentAddress],
   ["floor","樓層／房號（定位無法判斷，可選填）",floor],
   ["rememberFloor","記住此地址的樓層",false,"checkbox"]
  ],v=>{
-  if(!live)throw Error("尚未取得正式下單授權，無法送單。");
+  const chosen=options.find(i=>i.name+" · NT$ "+i.price===v.item);
+  const price=chosen?.price??Number(v.price);
+  const item=chosen?.name??v.item.trim();
+  if(!item||!Number.isFinite(price)||price<=0||!Number.isInteger(+v.quantity)||+v.quantity<1||+v.quantity>20)throw Error("請確認品項、價格及數量 1–20。");
   if(v.rememberFloor){prefs.deliveryFloor=v.floor;prefs.deliveryFloorAddress=v.address;save();}
-  prepareQuote(shop,{...v,address:formatDeliveryAddress(v.address,v.floor)}, "live");
+  const details={...v,item,address:formatDeliveryAddress(v.address,v.floor)};
+  if(live){prepareQuote(shop,details,"live");return;}
+  say("請確認訂餐需求，尚未送單或付款。\n"+shop.name+" · "+item+" × "+v.quantity+
+   "\n品項小計 NT$ "+(price*Number(v.quantity))+"（未含平台費及外送費）\n地址："+details.address+"\n付款方式："+v.payment+
+   "\n此通路尚未取得正式下單授權，請至平台確認最終費用並完成訂購。");
+  choices([["確認需求",()=>{
+   say("已確認需求，尚未送單。請到平台核對最終總價並完成訂購。");
+   choices([["開啟外送平台",()=>window.open(shop.channel==="Uber Eats"?"https://www.ubereats.com/tw":"https://www.foodpanda.com.tw/","_blank","noopener,noreferrer")],["重新選餐",draft]]);
+  }],["重新選餐",draft]]);
  });
 }
 async function prepareQuote(shop,v,mode){
@@ -360,7 +374,7 @@ function renderMenuChoices(items){
   const b=document.createElement("button");b.type="button";b.textContent=i.name+" · "+i.shop+" · "+i.channel;
   b.onclick=()=>{
    if(prefs.hard.length&&!window.confirm("請先確認品項不含你的禁忌與過敏原。已確認？"))return;
-   selected={name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name};draft();
+  selected={name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name,itemPrice:i.price};draft();
   };root.append(b);
  });
 }
