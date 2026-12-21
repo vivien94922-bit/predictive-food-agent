@@ -175,3 +175,9 @@ test("店家推薦只顯示同通路可售且有價格的前三項",async()=>{
  assert.equal(result.basis,"品項價格由低至高");
  assert.equal(verifiedShopChoices([],shop).items.length,0);
 });
+test("店家公開連結保留平台頁面或回到平台入口",async()=>{
+ const {platformShopLink}=await import("../agent-logic.mjs");
+ assert.equal(platformShopLink({channel:"foodpanda",url:"https://www.foodpanda.com.tw/restaurant/test"}),
+  "https://www.foodpanda.com.tw/restaurant/test");
+ assert.equal(platformShopLink({channel:"foodpanda",url:"https://example.com/"}),"https://www.foodpanda.com.tw/");
+});

@@ -165,6 +165,15 @@ export function verifiedShopChoices(items,shop){
  return {items:unique.sort((a,b)=>comparable?b.orderCount-a.orderCount:a.price-b.price).slice(0,3),
   basis:comparable?"平台銷量":"品項價格由低至高"};
 }
+export function platformShopLink(shop){
+ try{
+  const url=new URL(shop.url);
+  const hosts=shop.channel==="foodpanda"?["foodpanda.com.tw","www.foodpanda.com.tw"]:
+   shop.channel==="Uber Eats"?["ubereats.com","www.ubereats.com"]:[];
+  if(url.protocol==="https:"&&hosts.includes(url.hostname))return url.href;
+ }catch{}
+ return shop.channel==="Uber Eats"?"https://www.ubereats.com/tw":"https://www.foodpanda.com.tw/";
+}
 
 export function formatDeliveryAddress(address,floor=""){
  const base=String(address||"").trim(),detail=String(floor||"").trim();

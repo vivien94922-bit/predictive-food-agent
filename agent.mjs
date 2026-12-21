@@ -1,6 +1,7 @@
 import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,greetingChoices,validateSettings,mealTimeOptions,foodChoiceOptions,simulationMenuOptions,formatDeliveryAddress} from "./agent-logic.mjs";
 import {menuSearchSuggestions} from "./agent-logic.mjs";
 import {verifiedShopChoices} from "./agent-logic.mjs";
+import {platformShopLink} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,records:[],closed:{}};
@@ -192,7 +193,8 @@ async function draft(){
  const floor=prefs.deliveryFloorAddress===currentAddress?(prefs.deliveryFloor||""):"";
  if(!options.length){
   say("寶寶，目前無法驗證這家店在外送平台販售的品項與價格，暫時無法推薦。");
-  choices([["開啟外送平台",()=>window.open(shop.channel==="Uber Eats"?"https://www.ubereats.com/tw":"https://www.foodpanda.com.tw/","_blank","noopener,noreferrer")],["重新查詢",draft]]);
+  showPublicReferences(shop);
+  choices([["開啟外送平台",()=>window.open(platformShopLink(shop),"_blank","noopener,noreferrer")],["重新查詢",draft]]);
   return;
  }
  dialog("選擇餐點 · "+shop.name,[
@@ -218,6 +220,37 @@ async function draft(){
    choices([["開啟外送平台",()=>window.open(shop.channel==="Uber Eats"?"https://www.ubereats.com/tw":"https://www.foodpanda.com.tw/","_blank","noopener,noreferrer")],["重新選餐",draft]]);
   }],["重新選餐",draft]]);
  });
+}
+function showPublicReferences(shop){
+ const card=document.createElement("article");card.className="option";
+ const title=document.createElement("strong");title.textContent="公開菜單參考 · "+shop.name;
+ const note=document.createElement("p");note.textContent="公開資訊可協助選餐，外送供應與價格仍需在平台確認。";
+ const links=document.createElement("p");
+ function addLink(label,url){
+  const a=document.createElement("a");a.textContent=label;a.href=url;a.target="_blank";a.rel="noopener noreferrer";links.append(a,document.createTextNode(" · "));
+ }
+ addLink("外送平台店家",platformShopLink(shop));
+ addLink("Google 菜單搜尋","https://www.google.com/search?q="+encodeURIComponent(shop.name+" 菜單 價格"));
+ const result=document.createElement("div");
+ const b=document.createElement("button");b.type="button";b.textContent="AI 查詢公開菜單";
+ b.onclick=async()=>{
+  b.disabled=true;result.textContent="正在查詢公開菜單…";
+  try{
+   const r=await fetch("/api/public-menu",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({shop:shop.name})});
+   if(!r.ok)throw Error();
+   const data=await r.json();result.replaceChildren();
+   if(!data.items?.length){
+    result.textContent=data.status==="not_configured"?"尚未設定 AI 金鑰，可使用 Google 搜尋。":"目前無法取得有來源的公開價格。";return;
+   }
+   const stamp=document.createElement("p");stamp.textContent="查詢時間 "+new Date().toLocaleString("zh-TW")+" · 公開參考價";result.append(stamp);
+   for(const item of data.items.slice(0,3)){
+    const line=document.createElement("p");line.textContent=item.name+" · NT$ "+item.price+" · ";
+    const source=document.createElement("a");source.textContent="來源";source.href=item.source;source.target="_blank";source.rel="noopener noreferrer";line.append(source);result.append(line);
+   }
+  }catch{result.textContent="公開菜單查詢失敗，可使用 Google 搜尋。";}
+  finally{b.disabled=false;}
+ };
+ card.append(title,note,links,b,result);thread.append(card);thread.scrollTop=thread.scrollHeight;
 }
 function publicMenuLookup(shop,controls,form){
  const section=document.createElement("section"),status=document.createElement("p");
