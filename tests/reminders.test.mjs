@@ -16,3 +16,13 @@ test("確認該餐後停止，其他餐仍可提醒",()=>{
  assert.equal(reminderDecision({now,times,closed:{[key]:true},active:true}),null);
  assert.equal(reminderDecision({now:new Date(2026,11,21,12),times,closed:{[key]:true},active:true}).index,1);
 });
+
+test("點心與宵夜有獨立提醒及確認",()=>{
+ const schedule=["08:30","12:00","18:00","22:00","15:00"];
+ for(const [hour,index] of [[15,4],[22,3]]){
+  const now=new Date(2026,11,21,hour,0);
+  const decision=reminderDecision({now,times:schedule,closed:{},active:true});
+  assert.equal(decision.index,index);
+  assert.equal(reminderDecision({now,times:schedule,closed:{[decision.key]:true},active:true}),null);
+ }
+});

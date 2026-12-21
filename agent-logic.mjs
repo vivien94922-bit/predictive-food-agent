@@ -115,7 +115,7 @@ export function mealGreeting(now,alreadyAte=false,quiet=false){
 
 export function validateSettings(budget,times){
  if(!Number.isFinite(Number(budget))||Number(budget)<=0||!Number.isInteger(Number(budget)))return "預算請輸入大於 0 的整數。";
- if(times.length!==4||times.some(t=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))return "請填寫有效的用餐時間。";
+ if(![4,5].includes(times.length)||times.some(t=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))return "請填寫有效的用餐時間。";
  if(new Set(times).size!==times.length)return "各餐時間不可重複。";
  return "";
 }
