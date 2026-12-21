@@ -1,3 +1,4 @@
+import {searchMenus} from "./menu-service.mjs";
 import {createOrderService} from "./order-service.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
@@ -36,6 +37,16 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
         try{return send(200,await orders.status(decodeURIComponent(url.pathname.slice(12))));}
         catch(e){return send(400,{error:e.message});}
       }
+      if(req.method==="POST"&&url.pathname==="/api/menu/search"){
+        try{
+          let body="";for await(const chunk of req){body+=chunk;if(body.length>10000)return send(413,{error:"內容過長"});}
+          const d=JSON.parse(body);
+          if(!validCoordinates(d.lat,d.lon)||!Number.isFinite(d.budget)||d.budget<=0||
+             typeof d.query!=="string"||d.query.length>100)return send(400,{error:"搜尋條件格式錯誤"});
+          const list=x=>Array.isArray(x)?x.filter(v=>typeof v==="string").slice(0,50):[];
+          return send(200,await searchMenus({...d,hard:list(d.hard),disliked:list(d.disliked)}));
+        }catch(e){return send(503,{error:e.message});}
+      }
       if(req.method==="POST"&&["/api/quotes","/api/orders"].includes(url.pathname)){
         try{
           let body="";for await(const chunk of req){body+=chunk;if(body.length>10000)return send(413,{error:"內容過長"});}
@@ -67,6 +78,7 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   createApp().listen(Number(process.env.PORT||3000),"127.0.0.1",()=>console.log("食刻 http://127.0.0.1:"+(process.env.PORT||3000)));
 }
+
 
 
 

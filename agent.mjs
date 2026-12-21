@@ -130,10 +130,14 @@ async function search(text){
    if(r.ok){const v=await r.json();if(v.model==="remote"&&v.query){const parsed=intentOf("想吃"+v.query);intent=parsed;}}}catch{}
  }
  if(text==="幫我找附近餐點")intent.category="";
+ if(!general&&!intent.category&&!intent.brand&&!intent.query&&/^[\p{L}\p{N}]{2,20}$/u.test(text.trim())&&!/你好|謝謝|不知道|哈{2,}/.test(text)){intent.query=text.trim();}
  if(!general&&!intent.category&&!intent.brand&&!intent.query&&text!=="幫我找附近餐點"){say("我還不確定你想吃什麼。可以說「想喝紅茶」或「找午餐便當」。");choices([["找午餐",()=>send("想吃午餐")],["找飲料",()=>send("想喝飲料")]]);return;}
  lastIntent=intent;
  if(!coords){say("請先完成定位，我才能查附近店家。");manual();return;}
  try{
+ const menuQuery=general?"":(/口渴|好渴/.test(text)?"飲料":text.replace(/我要吃|我想吃|想吃|想喝|幫我訂|幫我找|我要|想找|搜尋|推薦|預算\s*\d+\s*元?/g," ").replace(/[，。！？,]/g," ").trim()).replace(/麥當勞|摩斯漢堡|星巴克/g," $& ");
+ const menu=await searchMenu(menuQuery,general);
+ if(menu==="shown")return;
   const data=await loadShops(coords);if(data.sources?.uberEats==="not_configured")say("Uber Eats 尚未設定授權資料來源。");else if(data.sources?.uberEats==="unavailable")say("Uber Eats 資料暫時無法取得。");if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");lastShops=rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,prefs);
   if(!lastShops.length){say("附近目前沒有查到符合「"+(intent.query||intent.category||intent.brand||"需求")+"」的營業店家。可以換個品項或調整預算再試。");return;}
   say((general?"依距離、評價與已知偏好推薦前三名。": "附近較符合需求的店家如下。")+"品項、成分與完整價格仍需確認。");
@@ -158,7 +162,7 @@ async function draft(){
  const live=capabilities[shop.channel]===true;
  say(live?"此通路已設定正式閘道，請填寫需求取得報價。":"此通路尚未授權下單。你可體驗明確標示的模擬訂單。");
  dialog(live?"取得正式報價 · "+shop.name:"模擬訂餐 · "+shop.name,[
-  ["item","品項，例如小薯",""],["quantity","數量 1–20","1","number"],
+  ["item","品項，例如小薯",shop.itemName||""],["quantity","數量 1–20","1","number"],
   ["payment","付款方式",""],["address","本次外送地址與樓層",""]
  ],v=>prepareQuote(shop,v,live?"live":"simulation"));
 }
@@ -283,4 +287,29 @@ function watchOrder(id,initial){
   }catch{/* 下一次輪詢再嘗試 */}
  },5000);
 }
+
+
+
+async function searchMenu(query,popular){
+ try{
+  const r=await fetch("/api/menu/search",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({...coords,query,popular,budget:prefs.budget,hard:prefs.hard,disliked:prefs.disliked})});
+  if(!r.ok)throw Error();
+  const data=await r.json();
+  if(data.status!=="connected"){say("目前尚未連接平台菜單與銷量資料，先顯示附近店家。");return "fallback";}
+  if(!data.items.length){say(popular?"平台尚無可驗證的熱門排行資料。":"沒有符合關鍵字及限制的品項。");return "fallback";}
+  say(popular?"依平台提供的統計期間與銷量列出熱門品項。":"找到以下品項，依距離排序。");
+  lastShops=data.items.map(i=>({name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name}));
+  data.items.forEach((i,index)=>{
+   const card=document.createElement("article");card.className="option";
+   const name=document.createElement("strong");name.textContent=(index+1)+". "+i.name;card.append(name);
+   const detail=document.createElement("p");detail.textContent=[i.shop,i.channel,"NT$ "+i.price,
+    i.distanceKm==null?"距離未知":i.distanceKm+" km",popular?i.period+" · "+i.orderCount+" 筆":""].filter(Boolean).join(" · ");card.append(detail);
+   if(!i.allergens){const note=document.createElement("p");note.textContent="過敏原資料未知，訂購前請確認。";card.append(note);}
+   button("選這個品項",()=>{if(prefs.hard.length&&!window.confirm("請先確認品項不含你的禁忌與過敏原。已確認？"))return;selected={name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name};draft();},card);thread.append(card);
+  });
+  thread.scrollTop=thread.scrollHeight;return "shown";
+ }catch{say("菜單服務暫時無法使用，先查附近店家。");return "fallback";}
+}
+
 

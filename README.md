@@ -81,3 +81,11 @@ order-service.mjs 提供 quote、submit、status。報價有效 5 分鐘，送�
 正式整合需要平台授權與團隊實作的 HTTPS 閘道。設定 ORDER_GATEWAY_URL、ORDER_GATEWAY_CHANNELS（foodpanda、Uber Eats，以逗號分隔）及選用 ORDER_GATEWAY_TOKEN。閘道需提供 POST /quotes、POST /orders、GET /orders/{id}。報價回傳 quoteId、total、expiresAt，送單回傳 orderId、status，查詢回傳 status。閘道必須驗證店家、品項、即時總價、使用者付款授權及報價有效期，並依 idempotencyKey 去重。
 
 設定環境變數本身不會取得平台權限。正式部署前需補上持久化、身分驗證、訂單查詢與失敗對帳機制，並由平台確認可用的地區及下單範圍。逾時後可能已送出，必須先對帳，避免重複下單。
+
+## 品項搜尋與熱門排行
+
+輸入「推薦」會優先查詢有平台統計依據的熱門品項。輸入「小薯」或「我要吃麥當勞幫我訂小薯」會搜尋品項並依距離排序。沒有菜單來源時會提示並退回店家列表。
+
+正式菜單需要團隊取得授權後設定 MENU_GATEWAY_URL（HTTPS）及選用 MENU_GATEWAY_TOKEN。此網址是團隊提供的資料閘道，接收 lat、lon、query、popular 查詢參數，回傳 items 與 fetchedAt。品項欄位包括 name、shop、shopCode、channel（foodpanda 或 Uber Eats）、price、available、distanceKm、tags、ingredients、allergens、orderCount、period、metricSource。缺少銷量、統計期間或來源的品項不列入熱門排行。排行按通路及相同統計口徑分組，避免跨平台銷量直接比較。
+
+price 為品項價格，完整配送費用仍須在訂餐報價階段確認。未知成分須由使用者確認。設定閘道之前不會產生真實品項或虛構熱門銷量。
