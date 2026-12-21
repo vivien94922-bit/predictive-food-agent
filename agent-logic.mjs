@@ -28,7 +28,7 @@ export function rankNearby(shops,intent,budget=200,records=[],preferences={}){
  .filter(s=>!excluded.some(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)))
  .filter(s=>!terms.length||terms.some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase())))
  .filter(s=>s.minOrderAmount==null||s.minOrderAmount+(s.deliveryFee||0)<=budget)
- .map(s=>({shop:s,score:liked.filter(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*2+(s.rating??0)*2-(s.distanceKm??10)*1.5-(s.deliveryFee??30)/25 + records.filter(r=>r.shop===s.name&&r.feedback).reduce((n,r)=>n+(r.feedback.rating<=2?-3:1),0)}))
+ .map(s=>({shop:s,score:liked.filter(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*2+(s.rating??0)*2-(s.distanceKm??10)*1.5-(s.deliveryFee??30)/25-2*feedbackPenalty(preferences.demoPenalties,[s.name,...(s.cuisines||[])]) + records.filter(r=>r.shop===s.name&&r.feedback).reduce((n,r)=>n+(r.feedback.rating<=2?-3:1),0)}))
  .sort((a,b)=>b.score-a.score).slice(0,3).map(x=>x.shop);
 }
 export function makeRequest(draft,confirmed){
@@ -177,6 +177,28 @@ export function platformShopLink(shop){
 export function publicReferenceChoices(items){
  return (Array.isArray(items)?items:[]).filter(i=>i&&typeof i.name==="string"&&
   Number.isFinite(i.price)&&i.price>0&&typeof i.source==="string"&&i.source.startsWith("https://")).slice(0,3);
+}
+export function demoOrderCommand(text){
+ const quantity=text.match(/(?:改成|改為|改|數量(?:改成|為)?|要)\s*([一二兩三四五六七八九十\d]+)\s*(?:份|個|碗|杯)/);
+ if(quantity){
+  const words={"一":1,"二":2,"兩":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9,"十":10};
+  const n=words[quantity[1]]??Number(quantity[1]);
+  return Number.isInteger(n)&&n>=1&&n<=20?{type:"quantity",quantity:n}:{type:"invalid"};
+ }
+ if(/不要|取消|停止|先不要/.test(text))return {type:"cancel"};
+ if(/^(確認|確定|確認送出|確定送出|確認下單|確定下單|送出|送出訂單|好，送出)[！!。\s]*$/.test(text.trim()))return {type:"confirm"};
+ return null;
+}
+export function addDemoFeedback(prefs,order,satisfied){
+ const penalties={...(prefs.demoPenalties||{})};
+ if(!satisfied){
+  for(const key of [order.shop,order.item,order.category].filter(Boolean))
+   penalties[key]=(penalties[key]||0)+1;
+ }
+ return penalties;
+}
+export function feedbackPenalty(penalties={},values=[]){
+ return [...new Set(values.filter(Boolean))].reduce((sum,key)=>sum+(penalties[key]||0),0);
 }
 
 export function formatDeliveryAddress(address,floor=""){

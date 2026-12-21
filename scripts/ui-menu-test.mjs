@@ -29,5 +29,16 @@ try{
  await page.getByRole("button",{name:"選這家"}).first().click();
  await page.getByRole("heading",{name:/選擇餐點/}).waitFor();
  await page.locator("dialog select").first().selectOption({label:"測試蛋餅 · NT$ 50"});
- console.log("餐點視窗與公開參考選項測試通過");
+ await page.locator("dialog select").nth(1).selectOption("現金");
+ await page.getByLabel("本次外送地址", {exact:false}).fill("測試地址");
+ await page.locator("dialog button[type=submit]").click();
+ await page.locator("#input").fill("我要改兩份，改好後送出");
+ await page.locator("#compose button[type=submit]").click();
+ await page.getByText(/已改為 2 份/).waitFor();
+ await page.getByRole("button",{name:"確認模擬送出"}).click();
+ await page.getByRole("button",{name:"不滿意"}).waitFor({timeout:20000});
+ await page.getByRole("button",{name:"不滿意"}).click();
+ const penalties=await page.evaluate(()=>JSON.parse(localStorage.getItem("pfa-agent")).demoPenalties);
+ if(!penalties?.["測試早餐店"])throw Error("未記錄負面回饋");
+ console.log("選餐、修改數量、模擬追蹤與回饋測試通過");
 }finally{await browser.close();await new Promise(r=>server.close(r));}

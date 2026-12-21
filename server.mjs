@@ -2,7 +2,7 @@ import {searchMenus} from "./menu-service.mjs";
 import {runAgent} from "./src/agent.mjs";
 import {lookupPublicMenu} from "./src/public-menu.mjs";
 import {formatManualAddress,normalizeAddressResults} from "./src/address.mjs";
-import {interpretGemini} from "./src/gemini.mjs";
+import {interpretGemini,geminiContent} from "./src/gemini.mjs";
 import {createOrderService} from "./order-service.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
@@ -40,6 +40,18 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="POST"&&url.pathname==="/api/order/companion"){
+        try{
+          let body="";for await(const chunk of req){body+=chunk;if(body.length>500)return send(413,{reply:null});}
+          const {stage}=JSON.parse(body);
+          if(!["updated","confirm","tracking","delivered","feedback"].includes(stage))return send(400,{reply:null});
+          if(!process.env.GEMINI_API_KEY)return send(200,{reply:null});
+          const result=await geminiContent("你是親切的飯糰助理。情境代碼 "+stage+
+           "。請回傳 JSON {\"reply\":\"簡短貼心問候\"}。只提供關懷語句，不宣稱訂單狀態，不加入價格或事實。");
+          const reply=JSON.parse(result.text).reply;
+          return send(200,{reply:typeof reply==="string"?reply.slice(0,80):null});
+        }catch{return send(200,{reply:null});}
+      }
       if(req.method==="POST"&&url.pathname==="/api/address/search"){
         try{
           let body="";for await(const chunk of req){body+=chunk;if(body.length>1000)return send(413,{error:"地址過長"});}
