@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
+         lives outside the space's routes and fails auth. -->
+    <link rel="icon" href="data:," />
+    <title>Predictive Food Agent</title>
+    <!-- Inline fallback styling: paints immediately with zero external
+         requests, so the page is never a blank white screen while the
+         bundle loads. React replaces the fallback on first render. -->
+    <style>
+      html { background: #f4f6f4; }
+      @media (prefers-color-scheme: dark) {
+        html { background: #0e1511; }
+      }
+      .boot-fallback {
+        font-family: "Noto Sans TC", system-ui, -apple-system, "PingFang TC",
+          "Microsoft JhengHei", sans-serif;
+        color: #5b6b62;
+        text-align: center;
+        padding: 4rem 1rem;
+        font-size: 0.875rem;
+      }
+      @media (prefers-color-scheme: dark) {
+        .boot-fallback { color: #9db3a4; }
+      }
+      .boot-spinner {
+        display: inline-block;
+        width: 1rem;
+        height: 1rem;
+        margin-right: 0.5rem;
+        vertical-align: -0.2rem;
+        border-radius: 9999px;
+        border: 2px solid #dde5dd;
+        border-top-color: #166534;
+        animation: boot-spin 0.8s linear infinite;
+      }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+    </style>
+    <script>
+      // If the bundle itself is slow (weak connection), say so instead of
+      // leaving a static loading line up indefinitely.
+      setTimeout(function () {
+        var el = document.querySelector(".boot-fallback");
+        if (el) {
+          el.textContent =
+            "載入比平常久，可能是網路較慢。請稍等，或檢查網路後重新開啟。";
+        }
+      }, 15000);
+    </script>
+    <script src="./src/main.tsx" type="module"></script>
+  </head>
+  <body>
+    <div data-generated-space-root="">
+      <p class="boot-fallback"><span class="boot-spinner"></span>載入你的飲食助理…</p>
+    </div>
+  </body>
+</html>

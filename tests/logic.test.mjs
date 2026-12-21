@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import logic from "../logic.js";
-const { rankDishes, rankDishesForRequest, diagnoseEmptyRecommendations, normalizeDishCatalog, resolveDishCatalog, applyFeedback, recordChoice, createSimulatedOrder, transitionSimulatedOrder, simulatedOrderStates, evaluateLocationReminder, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation } = logic;
+const { rankDishes, rankDishesForRequest, diagnoseEmptyRecommendations, normalizeDishCatalog, resolveDishCatalog, applyFeedback, recordChoice, createSimulatedOrder, transitionSimulatedOrder, simulatedOrderStates, evaluateLocationReminder, resolveMealSchedule, parseRejectedPreferences, buildRecommendationExplanation, authorizeMealAction } = logic;
 
 const profile = { budget: 200, allergies: ["花生"], avoid: ["羊肉"], noSpicy: true, mealType: "不限", soft: { 清淡: 0.8, 熱食: 0.7, 微甜: 0.5 } };
 const sampleDishes = [
@@ -99,6 +99,19 @@ test("simulated order follows the four legal statuses and stops at delivered", (
   assert.equal(completed.reason, "already-delivered");
   assert.deepEqual(order.history, simulatedOrderStates);
   assert.equal(transitionSimulatedOrder({ status: "外送中" }).reason, "invalid-order");
+});
+
+test("agent policy requires user choice, consent, and confirmation for higher-impact actions", () => {
+  assert.deepEqual(authorizeMealAction("create-simulated-order", { explicitSelection: false, verifiedCandidate: true }), { allowed: false, reason: "user-selection-required" });
+  assert.equal(authorizeMealAction("create-simulated-order", { explicitSelection: true, verifiedCandidate: true }).allowed, true);
+  assert.equal(authorizeMealAction("place-real-order", { verifiedCandidate: true }).reason, "confirmation-required");
+  assert.equal(authorizeMealAction("place-real-order", { userConfirmed: true, verifiedCandidate: true }).allowed, true);
+  assert.equal(authorizeMealAction("place-real-order", { userConfirmed: true, verifiedCandidate: false }).reason, "candidate-not-verified");
+  assert.equal(authorizeMealAction("read-location", { permissions: { location: "denied" } }).reason, "permission-required");
+  assert.equal(authorizeMealAction("read-location", { permissions: { location: "granted" } }).allowed, true);
+  assert.equal(authorizeMealAction("read-calendar", { permissions: { calendar: "granted" } }).allowed, true);
+  assert.equal(authorizeMealAction("read-calendar", { permissions: { calendar: "not-requested" } }).reason, "permission-required");
+  assert.equal(authorizeMealAction("run-arbitrary-browser-script").reason, "action-not-allowlisted");
 });
 
 test("spicy food is allowed unless the user explicitly sets noSpicy", () => {

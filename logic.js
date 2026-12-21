@@ -9,6 +9,23 @@ const mealTypeTerms = {
   輕食: ["沙拉", "三明治"]
 };
 const simulatedOrderStates = Object.freeze(["已送出", "商家接單", "外送員取餐", "送達"]);
+function authorizeMealAction(action, context = {}) {
+  const permissions = context.permissions || {};
+  if (action === "read-location" && permissions.location !== "granted") return { allowed: false, reason: "permission-required" };
+  if (action === "read-calendar" && permissions.calendar !== "granted") return { allowed: false, reason: "permission-required" };
+  if (action === "create-simulated-order") {
+    if (!context.explicitSelection) return { allowed: false, reason: "user-selection-required" };
+    if (!context.verifiedCandidate) return { allowed: false, reason: "candidate-not-verified" };
+    return { allowed: true, reason: "simulated-order-allowed" };
+  }
+  if (action === "place-real-order") {
+    if (!context.userConfirmed) return { allowed: false, reason: "confirmation-required" };
+    if (!context.verifiedCandidate) return { allowed: false, reason: "candidate-not-verified" };
+    return { allowed: true, reason: "confirmed-order-allowed" };
+  }
+  if (["read-menu", "recommend", "record-feedback", "resume-workflow", "read-location", "read-calendar"].includes(action)) return { allowed: true, reason: "allowed" };
+  return { allowed: false, reason: "action-not-allowlisted" };
+}
 const toStringList = value => Array.isArray(value) ? value.map(item => String(item).trim()).filter(Boolean) : typeof value === "string" ? value.split(/[,，、]/).map(item => item.trim()).filter(Boolean) : [];
 const hasListField = value => Array.isArray(value) || typeof value === "string";
 const hasBooleanField = value => typeof value === "boolean" || value === "true" || value === "false";
@@ -342,5 +359,5 @@ function resolveMealSchedule(profile = {}, options = {}) {
   }
   return schedule;
 }
-return { rankDishes, rankDishesForRequest, diagnoseEmptyRecommendations, normalizeDishCatalog, resolveDishCatalog, applyFeedback, recordChoice, createSimulatedOrder, transitionSimulatedOrder, simulatedOrderStates, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, parseRejectedPreferences, buildRecommendationExplanation };
+return { rankDishes, rankDishesForRequest, diagnoseEmptyRecommendations, normalizeDishCatalog, resolveDishCatalog, applyFeedback, recordChoice, createSimulatedOrder, transitionSimulatedOrder, simulatedOrderStates, evaluateLocationReminder, resolveMealSchedule, defaultMealSchedule, parseRejectedPreferences, buildRecommendationExplanation, authorizeMealAction };
 });

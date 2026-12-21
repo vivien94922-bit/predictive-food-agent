@@ -1,0 +1,76 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797425197178,
+      "tag": "0001_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797425197178,
+      "tag": "0002_food_agent_core_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797428071823,
+      "tag": "0003_add_context_label_to_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797432074635,
+      "tag": "0004_add_hard_soft_limits_onboarding",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797432200785,
+      "tag": "0005_add_learned_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797505809675,
+      "tag": "0006_proactive_schedule_order_tracking_satisfaction",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797505809675,
+      "tag": "0007_meal_confirmations",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797521585068,
+      "tag": "0008_order_execution_tracking_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797558398534,
+      "tag": "0009_payment_method_final_confirmation",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797560325430,
+      "tag": "0010_delivery_location_from_each_locate",
+      "breakpoints": true
+    }
+  ]
+}
