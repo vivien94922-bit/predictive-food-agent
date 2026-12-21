@@ -97,3 +97,12 @@ test("settings reject invalid budgets and duplicate meal times",()=>{
  assert.ok(validateSettings("200",["08:00","08:00","18:00","22:00"]));
  assert.ok(validateSettings("200",["25:00","12:00","18:00","22:00"]));
 });
+
+import {mealTimeOptions} from "../agent-logic.mjs";
+test("time picker offers half-hour choices and preserves saved times",()=>{
+ const options=mealTimeOptions("12:15");
+ assert.equal(options.length,49);
+ assert.ok(options.includes("12:15"));
+ assert.ok(options.includes("08:00"));
+ assert.equal(mealTimeOptions("12:00").length,48);
+});

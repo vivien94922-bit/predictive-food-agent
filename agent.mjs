@@ -1,4 +1,4 @@
-import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,validateSettings} from "./agent-logic.mjs";
+import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,validateSettings,mealTimeOptions} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
 const prefs=saved||{hard:[],active:true,quietStart:"22:00",quietEnd:"08:00",times:["08:00","12:00","18:00","22:00"],budget:200,records:[],closed:{}};
@@ -62,23 +62,62 @@ function dialog(title,fields,onSubmit){
 }
 function manual(){say("無法自動定位。請輸入所在位置的緯度與經度，或允許瀏覽器定位後重試。");choices([["手動設定位置",()=>dialog("設定位置",[["lat","緯度","","number"],["lon","經度","","number"]],v=>{const lat=Number(v.lat),lon=Number(v.lon);if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw Error("座標格式錯誤");locationAttempt++;coords={lat,lon};place="手動位置";weather="天氣未更新";updateContext();say("位置已設定。");})],["重新定位",locate]]);}
 function settings(){
- dialog("飲食與提醒設定",[
-  ["hard","不能吃／過敏原（用逗號分隔，可留空）",prefs.hard.join("、")],
-  ["disliked","討厭的食物（可留空）",prefs.disliked.join("、")],
-  ["liked","喜歡的口味／料理（可留空）",prefs.liked.join("、")],
-  ["budget","每餐預算 NT$（大於 0）",prefs.budget,"number"],
-  ["active","開啟主動詢問",prefs.active,"checkbox"],
-  ...prefs.times.map((t,i)=>["t"+i,["早餐","午餐","晚餐","宵夜"][i]+"時間",t,"time"])
- ],v=>{
-  const times=[0,1,2,3].map(i=>v["t"+i]);
-  const error=validateSettings(v.budget,times);
-  if(error)throw Error(error);
-  const split=t=>t.split(/[、,，]/).map(x=>x.trim()).filter(Boolean);
-  prefs.hard=split(v.hard);prefs.disliked=split(v.disliked);prefs.liked=split(v.liked);
-  prefs.budget=Number(v.budget);prefs.active=v.active;prefs.times=times;
-  delete prefs.quietStart;delete prefs.quietEnd;
-  prefs.setupComplete=true;save();say("設定已更新。");
+ const d=document.createElement("dialog");d.className="friendly-settings";
+ const form=document.createElement("form");d.append(form);
+ const heading=document.createElement("h2");heading.textContent="幫你記住飲食偏好";form.append(heading);
+ const intro=document.createElement("p");intro.textContent="點選符合你的選項，可複選，也可以略過。之後隨時能修改。";form.append(intro);
+ const selections={};
+ const groups=[
+  ["hard","不能吃／過敏原","這些會優先排除，請選確定不能吃的食物。",["花生","堅果","牛奶","蛋","小麥","大豆","魚類","甲殼類","牛肉","豬肉","羊肉"]],
+  ["disliked","不喜歡的食物","幫你避開不愛吃的食物。",["香菜","洋蔥","芹菜","茄子","菇類","內臟","肥肉","辣椒"]],
+  ["liked","喜歡的口味","選填。沒有選擇時會依附近店家評價與距離推薦。",["清淡","重口味","辣味","日式","台式","韓式","義式","咖哩","素食","高蛋白"]]
+ ];
+ for(const [key,title,hint,options] of groups){
+  selections[key]=new Set(prefs[key]||[]);
+  const section=document.createElement("fieldset"),legend=document.createElement("legend"),p=document.createElement("p"),chips=document.createElement("div");
+  legend.textContent=title;p.textContent=hint;chips.className="chips";section.append(legend,p,chips);form.append(section);
+  const buttons=new Map();
+  const add=value=>{
+   if(buttons.has(value))return;
+   const b=document.createElement("button");b.type="button";b.textContent=value;
+   const paint=()=>{b.setAttribute("aria-pressed",String(selections[key].has(value)));};
+   b.onclick=()=>{selections[key].has(value)?selections[key].delete(value):selections[key].add(value);paint();};
+   buttons.set(value,b);chips.append(b);paint();
+  };
+  [...new Set([...options,...selections[key]])].forEach(add);
+  const more=document.createElement("details"),summary=document.createElement("summary"),custom=document.createElement("input"),plus=document.createElement("button");
+  summary.textContent="其他選項";custom.placeholder="輸入食物或口味";custom.maxLength=30;plus.type="button";plus.textContent="加入";
+  plus.onclick=()=>{const value=custom.value.trim();if(!value)return;selections[key].add(value);add(value);const chip=buttons.get(value);chip.setAttribute("aria-pressed","true");custom.value="";more.open=false;};
+  more.append(summary,custom,plus);section.append(more);
+ }
+ const budgetSection=document.createElement("fieldset"),bl=document.createElement("legend"),bc=document.createElement("div");bl.textContent="每餐預算";bc.className="chips";budgetSection.append(bl,bc);form.append(budgetSection);
+ let budget=prefs.budget;
+ const budgetButtons=[];
+ for(const n of [...new Set([100,150,200,250,300,500,budget])].sort((a,b)=>a-b)){
+  const b=document.createElement("button");b.type="button";b.textContent="NT$ "+n;budgetButtons.push([n,b]);
+  b.onclick=()=>{budget=n;budgetButtons.forEach(([v,el])=>el.setAttribute("aria-pressed",String(v===budget)));};
+  b.setAttribute("aria-pressed",String(n===budget));bc.append(b);
+ }
+ const mealSection=document.createElement("fieldset"),ml=document.createElement("legend");ml.textContent="用餐時間";mealSection.append(ml);form.append(mealSection);
+ const times=[];
+ prefs.times.forEach((t,i)=>{
+  const label=document.createElement("label");label.textContent=["早餐","午餐","晚餐","宵夜"][i];
+  const select=document.createElement("select");
+  const choices=mealTimeOptions(t);
+  choices.forEach(v=>{const o=document.createElement("option");o.value=v;o.textContent=v;select.append(o);});
+  select.value=t;times.push(select);label.append(select);mealSection.append(label);
  });
+ const activeLabel=document.createElement("label"),active=document.createElement("input");active.type="checkbox";active.checked=prefs.active;
+ activeLabel.append(active,document.createTextNode(" 開啟主動關心"));form.append(activeLabel);
+ const actions=document.createElement("div");actions.className="actions";const saveButton=document.createElement("button");saveButton.textContent="儲存設定";saveButton.type="submit";actions.append(saveButton);button("取消",()=>d.close(),actions);form.append(actions);
+ form.onsubmit=e=>{
+  e.preventDefault();const values=times.map(t=>t.value),error=validateSettings(budget,values);
+  if(error){let msg=form.querySelector(".form-error");if(!msg){msg=document.createElement("p");msg.className="form-error";msg.setAttribute("role","alert");form.prepend(msg);}msg.textContent=error;return;}
+  for(const key of ["hard","disliked","liked"])prefs[key]=[...selections[key]];
+  prefs.budget=budget;prefs.active=active.checked;prefs.times=values;prefs.setupComplete=true;
+  delete prefs.quietStart;delete prefs.quietEnd;save();d.close();say("已記住你的飲食偏好。");
+ };
+ d.onclose=()=>d.remove();document.body.append(d);d.showModal();
 }
 document.querySelector("#settings").onclick=settings;
 async function search(text){

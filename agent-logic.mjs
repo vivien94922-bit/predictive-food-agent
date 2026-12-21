@@ -113,3 +113,7 @@ export function validateSettings(budget,times){
  if(new Set(times).size!==times.length)return "各餐時間不可重複。";
  return "";
 }
+
+export function mealTimeOptions(current){
+ return [...new Set([...Array.from({length:48},(_,j)=>String(Math.floor(j/2)).padStart(2,"0")+":"+(j%2?"30":"00")),current].filter(Boolean))].sort();
+}
