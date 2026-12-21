@@ -70,7 +70,7 @@ export function mealWindow(now,times){
   if(!Number.isFinite(h)||!Number.isFinite(m))continue;
   const date=new Date(day);date.setDate(date.getDate()+offset);date.setHours(h,m,0,0);
   const delta=(now-date)/60000;
-  if(delta>=-30&&delta<=120&&(!best||Math.abs(delta)<Math.abs(best.delta)))best={index:i,date,delta,key:date.getFullYear()+"-"+(date.getMonth()+1)+"-"+date.getDate()+":"+i};
+  if(delta>=0&&delta<=120&&(!best||delta<best.delta))best={index:i,date,delta,key:date.getFullYear()+"-"+(date.getMonth()+1)+"-"+date.getDate()+":"+i};
  }
  return best;
 }

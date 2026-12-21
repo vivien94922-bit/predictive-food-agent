@@ -1,10 +1,13 @@
 import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,validateSettings,mealTimeOptions,foodChoiceOptions,simulationMenuOptions,formatDeliveryAddress} from "./agent-logic.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
-const prefs=saved||{hard:[],active:true,quietStart:"22:00",quietEnd:"08:00",times:["08:00","12:00","18:00","22:00"],budget:200,records:[],closed:{}};
+const prefs=saved||{hard:[],active:true,times:["08:30","12:00","18:00","22:00"],budget:200,records:[],closed:{}};
 let coords=null,weather="天氣取得中",lastIntent={},lastShops=[],selected=null,lastCheck=0,home=false,place="",providerStatus="",shopCache=null,currentAddress="";
 prefs.liked ||= [];prefs.disliked ||= [];prefs.closed ||= {};prefs.events ||= [];prefs.seen ||= {};
 const save=()=>localStorage.setItem("pfa-agent",JSON.stringify(prefs));
+if(prefs.times?.[0]==="08:00"&&!prefs.breakfastScheduleUpdated){
+ prefs.times[0]="08:30";prefs.breakfastScheduleUpdated=true;save();
+}
 function say(text,mine=false){const el=document.createElement("div");el.className="bubble"+(mine?" mine":"");el.textContent=text;thread.append(el);thread.scrollTop=thread.scrollHeight;}
 function button(label,fn,parent=quick){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;parent.append(b);return b;}
 function choices(items){quick.replaceChildren();for(const [label,fn] of items)button(label,fn);}
@@ -235,7 +238,7 @@ function check(){
  const hh=String(now.getHours()).padStart(2,"0")+":"+String(now.getMinutes()).padStart(2,"0");
  if(!prefs.active)return;
  let decision=reminderDecision({now,times:prefs.times,closed:prefs.closed,active:prefs.active,events:prefs.events,seen:prefs.seen,home:distanceMeters(coords,prefs.home)<200,rain:weather.includes("雨")});
- if(decision?.type!=="social"&&prefs.pending&&!prefs.closed[prefs.pending.key])decision={type:"meal",...prefs.pending,context:distanceMeters(coords,prefs.home)<200&&weather.includes("雨")?"下雨且在家":"尚未確認用餐"};
+ if(!decision&&prefs.pending&&!prefs.closed[prefs.pending.key])decision={type:"meal",...prefs.pending,context:distanceMeters(coords,prefs.home)<200&&weather.includes("雨")?"下雨且在家":"尚未確認用餐"};
  if(!decision)return;
  if(decision.type==="social"){
   prefs.seen[decision.key]=true;save();
@@ -249,7 +252,6 @@ function check(){
  const previous=prefs.records.find(r=>r.feedback?.rating>=4);
  const guess=previous?"你之前喜歡的「"+previous.item+"」":weather.includes("雨")?"熱湯麵":["飯糰","便當","麵食","麵食"][decision.index];
  say((decision.context==="下雨且在家"?"外面下雨，你目前在家。":decision.context==="尚未確認用餐"?"還沒收到"+meal+"已用餐的確認。":"接近"+meal+"時間了。")+"我猜你可能想吃"+guess+"，要幫你找嗎？");
- if(coords){search("推薦");}
  choices([["要",()=>send(guess)],["我已經用餐過",()=>send("我已經用餐過，吃過了")],["稍後再問",()=>{say("好的，稍後再關心你。");choices([]);} ],["行事曆／住家",contextSettings]]);
 }
 const greetingNow=new Date();
@@ -258,7 +260,13 @@ say(mealGreeting(greetingNow,Boolean(prefs.closed[mealWindow(greetingNow,prefs.t
 
 choices([["推薦前三名",()=>send("推薦")],["飲食設定",settings],["行事曆／住家",contextSettings],["訂餐請求",history]]);
 if(!prefs.setupComplete&&!new URLSearchParams(location.search).has("quote")){settings();}
-if(new URLSearchParams(location.search).has("quote")){openQuoteReview();}else{locate();check();setInterval(async()=>{await refreshWeather();check();},1800000);}
+if(new URLSearchParams(location.search).has("quote")){openQuoteReview();}else{
+ locate();check();
+ setInterval(check,15000);
+ setInterval(refreshWeather,1800000);
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)check();});
+ window.addEventListener("focus",check);
+}
 
 async function refreshWeather(){
  if(!coords)return;
