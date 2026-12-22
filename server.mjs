@@ -2,7 +2,7 @@ import {searchMenus} from "./menu-service.mjs";
 import {runAgent} from "./src/agent.mjs";
 import {lookupPublicMenu} from "./src/public-menu.mjs";
 import {formatManualAddress,normalizeAddressResults} from "./src/address.mjs";
-import {interpretGemini,geminiContent,chatGemini} from "./src/gemini.mjs";
+import {interpretGemini,geminiContent,chatGemini,estimateGemini} from "./src/gemini.mjs";
 import {createOrderService} from "./order-service.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
@@ -40,6 +40,16 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="POST"&&url.pathname==="/api/estimate"){
+        try{
+          let body="";for await(const chunk of req){body+=chunk;if(body.length>1000)return send(413,{estimate:null});}
+          const {shop,item}=JSON.parse(body);
+          if(typeof shop!=="string"||typeof item!=="string"||!item.trim()||shop.length>100||item.length>100)
+            return send(400,{estimate:null});
+          if(!process.env.GEMINI_API_KEY)return send(200,{estimate:null});
+          return send(200,{estimate:await estimateGemini(shop,item)});
+        }catch{return send(200,{estimate:null});}
+      }
       if(req.method==="POST"&&url.pathname==="/api/chat"){
         try{
           let body="";for await(const chunk of req){body+=chunk;if(body.length>8000)return send(413,{status:"invalid"});}

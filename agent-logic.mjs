@@ -178,6 +178,21 @@ export function publicReferenceChoices(items){
  return (Array.isArray(items)?items:[]).filter(i=>i&&typeof i.name==="string"&&
   Number.isFinite(i.price)&&i.price>0&&typeof i.source==="string"&&i.source.startsWith("https://")).slice(0,3);
 }
+export function estimateMealCost(item,quantity=1,modelEstimate=null){
+ const q=Number.isInteger(Number(quantity))&&Number(quantity)>0?Math.min(Number(quantity),20):1;
+ let low=80,high=160,fee=40;
+ if(/飲料|紅茶|奶茶|咖啡|果汁|豆漿/.test(item)){low=30;high=80;}
+ else if(/壽司|海鮮|刺身|海鮮丼|生魚/.test(item)){low=180;high=350;}
+ else if(/蛋餅|飯糰|吐司|早餐|點心/.test(item)){low=40;high=100;}
+ else if(/便當|咖哩|丼飯|拉麵|飯|麵/.test(item)){low=100;high=200;}
+ if(modelEstimate){
+  const {unitLow,unitHigh,deliveryFee}=modelEstimate;
+  if([unitLow,unitHigh,deliveryFee].every(Number.isFinite)&&unitLow>0&&unitHigh>=unitLow&&unitHigh<=3000&&deliveryFee>=0&&deliveryFee<=500){
+   low=unitLow;high=unitHigh;fee=deliveryFee;
+  }
+ }
+ return {unitLow:low,unitHigh:high,deliveryFee:fee,totalLow:low*q+fee,totalHigh:high*q+fee};
+}
 export function demoOrderCommand(text){
  const quantity=text.match(/(?:改成|改為|改|數量(?:改成|為)?|要)\s*([一二兩三四五六七八九十\d]+)\s*(?:份|個|碗|杯)/);
  if(quantity){

@@ -4,6 +4,7 @@ import {verifiedShopChoices} from "./agent-logic.mjs";
 import {platformShopLink} from "./agent-logic.mjs";
 import {publicReferenceChoices} from "./agent-logic.mjs";
 import {demoOrderCommand,addDemoFeedback,feedbackPenalty} from "./agent-logic.mjs";
+import {estimateMealCost} from "./agent-logic.mjs";
 import {buildMuseHandoff} from "./src/handoff.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const saved=JSON.parse(localStorage.getItem("pfa-agent")||"null");
@@ -244,10 +245,11 @@ async function draft(){
  finished=true;loading.close();
  if(cancelled)return;
  const labels=options.map(i=>i.name+" · NT$ "+i.price);
- if(!options.length)say("寶寶，目前沒有查到可用菜單。你可以填入平台上看到的品項與價格，先整理需求。");
+ let modelEstimate=null;
+ if(!options.length)say("寶寶，目前沒有查到可用菜單。輸入想吃的品項後，我會先估算費用。");
  dialog("選擇餐點 · "+shop.name,[
   ...(options.length?[["item","推薦品項（"+basis+"）","","select",["",...new Set(labels)]]]:
-   [["item","平台上看到的品項",""],["price","平台顯示的品項價格 NT$","","number"]]),
+   [["item","想吃的品項",""]]),
   ["quantity","數量 1–20","1","number"],
   ["payment","付款方式","","select",["","現金","信用卡"]],
   ["address","本次外送地址（已帶入定位，可修改）",currentAddress],
@@ -255,29 +257,50 @@ async function draft(){
   ["rememberFloor","記住此地址的樓層",false,"checkbox"]
  ],v=>{
   const chosen=options.find(i=>i.name+" · NT$ "+i.price===v.item);
-  const price=chosen?.price??Number(v.price);
   const item=chosen?.name??v.item.trim();
+  const estimate=estimateMealCost(item,Number(v.quantity),chosen?{unitLow:chosen.price,unitHigh:chosen.price,
+   deliveryFee:estimateMealCost(item,1,modelEstimate).deliveryFee}:modelEstimate);
+  const price=(estimate.unitLow+estimate.unitHigh)/2;
   if(!item||/^\d+$/.test(item)||!Number.isFinite(price)||price<=0||!Number.isInteger(+v.quantity)||+v.quantity<1||+v.quantity>20)throw Error("請確認品項名稱、價格及數量 1–20。");
   if(v.rememberFloor){prefs.deliveryFloor=v.floor;prefs.deliveryFloorAddress=v.address;save();}
   const details={...v,item,address:formatDeliveryAddress(v.address,v.floor)};
   if(live&&!reference&&options.length){prepareQuote(shop,details,"live");return;}
   say("請確認訂餐需求，尚未送單或付款。\n"+shop.name+" · "+item+" × "+v.quantity+
-   "\n品項小計 NT$ "+(price*Number(v.quantity))+"（未含平台費及外送費）\n地址："+details.address+"\n付款方式："+v.payment+
+   "\n估計含外送費 NT$ "+estimate.totalLow+"–"+estimate.totalHigh+"（假設外送費 NT$ "+estimate.deliveryFee+"，未含平台其他費用）\n地址："+details.address+"\n付款方式："+v.payment+
    (reference?"\n此為公開參考價，外送供應與價格尚未確認。":"\n尚未送單，請先核對平台資料。")+
    "\n請至平台確認最終費用並完成訂購。");
-  demoOrder={shop:shop.name,item,price,quantity:Number(v.quantity),address:details.address,
+  demoOrder={shop:shop.name,item,price,deliveryFee:estimate.deliveryFee,quantity:Number(v.quantity),address:details.address,
    payment:v.payment,category:(shop.cuisines||[])[0]||lastIntent.category||"",phase:"draft"};
   say("可以直接說「改兩份」，或按「確認模擬送出」。這是模擬流程，不會真的訂購或扣款。");
   choices([["確認模擬送出",()=>send("確認送出")],["重新選餐",()=>{demoOrder=null;draft();}]]);
- },reference?(controls,form)=>{
-  const note=document.createElement("p");note.textContent="公開參考，外送可售與價格尚未確認。";
+ },(controls,form)=>{
+  const output=document.createElement("p");output.setAttribute("role","status");form.append(output);
   const source=document.createElement("a");source.textContent="查看選擇品項的來源";source.target="_blank";source.rel="noopener noreferrer";
-  controls.item.addEventListener("change",()=>{
-   const item=options.find(i=>i.name+" · NT$ "+i.price===controls.item.value);
-   if(item?.source)source.href=item.source;else source.removeAttribute("href");
-  });
-  form.append(note,source);
- }:null);
+  if(reference)form.append(source);
+  let timer,version=0;
+  function renderEstimate(){
+   const chosen=options.find(i=>i.name+" · NT$ "+i.price===controls.item.value);
+   const item=chosen?.name||controls.item.value.trim();
+   if(chosen?.source)source.href=chosen.source;else source.removeAttribute("href");
+   if(!item){output.textContent="選擇品項後顯示估算金額。";return;}
+   const fee=estimateMealCost(item,1,modelEstimate).deliveryFee;
+   const cost=estimateMealCost(item,controls.quantity.value,chosen?{unitLow:chosen.price,unitHigh:chosen.price,deliveryFee:fee}:modelEstimate);
+   output.textContent="估算 NT$ "+cost.totalLow+"–"+cost.totalHigh+"，假設外送費 NT$ "+cost.deliveryFee+"。實際費用以平台結帳為準。";
+  }
+  const update=()=>{
+   modelEstimate=null;const current=++version;clearTimeout(timer);renderEstimate();
+   const chosen=options.find(i=>i.name+" · NT$ "+i.price===controls.item.value);
+   const item=chosen?.name||controls.item.value.trim();if(!item)return;
+   timer=setTimeout(async()=>{
+    try{
+     const r=await fetch("/api/estimate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({shop:shop.name,item})});
+     const data=await r.json();if(current===version){modelEstimate=data.estimate;renderEstimate();}
+    }catch{}
+   },500);
+  };
+  controls.item.addEventListener("input",update);controls.item.addEventListener("change",update);
+  controls.quantity.addEventListener("input",renderEstimate);update();
+ });
 }
 function museHandoff(shop){
  let editor;
@@ -419,8 +442,9 @@ function handleDemoMessage(text){
  if(command.type==="cancel"){demoOrder=null;choices([]);say("已取消模擬訂餐，沒有送單。");return true;}
  if(command.type==="quantity"){
   demoOrder.quantity=command.quantity;
-  orderSay("已改為 "+command.quantity+" 份。模擬品項小計 NT$ "+(demoOrder.price*command.quantity)+
-   "，未含平台及外送費。請確認是否模擬送出。","updated");
+  orderSay("已改為 "+command.quantity+" 份。模擬含外送費約 NT$ "+
+   (demoOrder.price*command.quantity+(demoOrder.deliveryFee||0))+
+   "，假設外送費 NT$ "+(demoOrder.deliveryFee||0)+"，未含其他平台費。請確認是否模擬送出。","updated");
   choices([["確認模擬送出",()=>send("確認送出")],["取消",()=>send("取消")]]);return true;
  }
  if(command.type==="confirm"){

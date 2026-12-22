@@ -33,6 +33,12 @@ export async function chatGemini(text,history=[],options={}){
   throw Error("Gemini 回應格式錯誤");
  return {kind:obj.kind,reply:obj.reply.slice(0,160),query:obj.query.slice(0,80)};
 }
+export async function estimateGemini(shop,item,options={}){
+ const result=await geminiContent("估算台灣外送餐點的合理假設價格區間。"+
+  "回傳 JSON {unitLow:number,unitHigh:number,deliveryFee:number}，新台幣。"+
+  "這是估算，勿聲稱為店家實價。店家與品項："+JSON.stringify({shop,item}),options);
+ return JSON.parse(result.text);
+}
 
 export async function geminiPublicMenu(shop,options={}){
  const result=await geminiContent("搜尋台灣店家「"+shop+"」公開菜單。只列可找到來源的品項與新台幣參考價。"+
