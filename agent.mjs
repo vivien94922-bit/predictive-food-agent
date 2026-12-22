@@ -25,7 +25,7 @@ async function refreshAiStatus(){
   const labels={connected:"Gemini 已連線",not_configured:"伺服器未讀到 Gemini 金鑰，請在啟動視窗設定後重啟",
    access_denied:"Gemini 拒絕存取，請確認金鑰與模型權限",rate_limited:"Gemini 額度或速率受限",
    model_unavailable:"Gemini 模型無法使用",unavailable:"Gemini 連線失敗，請確認網路與模型"};
-  aiStatus.textContent=labels[data.status]||"Gemini 狀態未知";
+  aiStatus.textContent=(labels[data.status]||"Gemini 狀態未知")+(data.model?" · "+data.model:"");
  }catch{aiStatus.textContent="無法檢查 Gemini，請確認伺服器已重新啟動。";}
  finally{aiRetry.disabled=false;}
 }

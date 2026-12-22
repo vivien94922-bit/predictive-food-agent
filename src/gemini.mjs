@@ -1,6 +1,8 @@
+export function geminiModel(){return process.env.GEMINI_MODEL?.trim()||"gemini-3.5-flash-lite";}
+
 export async function geminiContent(prompt,{key=process.env.GEMINI_API_KEY,request=fetch,grounded=false}={}){
  if(!key)throw Error("尚未設定 Gemini API 金鑰");
- const model=process.env.GEMINI_MODEL||"gemini-2.5-flash";
+ const model=geminiModel();
  const body={contents:[{role:"user",parts:[{text:prompt}]}]};
  if(grounded)body.tools=[{google_search:{}}];
  else body.generationConfig={responseMimeType:"application/json"};
@@ -19,11 +21,11 @@ export async function checkGemini(options={}){
  if(!key)return {status:"not_configured"};
  try{
   const result=await geminiContent('回傳 JSON {"ok":true}',{...options,key});
-  if(JSON.parse(result.text).ok!==true)return {status:"unavailable"};
-  return {status:"connected"};
+  if(JSON.parse(result.text).ok!==true)return {status:"unavailable",model:geminiModel()};
+  return {status:"connected",model:geminiModel()};
  }catch(error){
   return {status:error.status===401||error.status===403?"access_denied":
-   error.status===429?"rate_limited":error.status===404?"model_unavailable":"unavailable"};
+   error.status===429?"rate_limited":error.status===404?"model_unavailable":"unavailable",model:geminiModel()};
  }
 }
 

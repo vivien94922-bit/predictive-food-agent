@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {interpretGemini,geminiPublicMenu,chatGemini,checkGemini} from "../src/gemini.mjs";
+import {interpretGemini,geminiPublicMenu,chatGemini,checkGemini,geminiModel} from "../src/gemini.mjs";
+
+test("Gemini 模型支援環境設定",()=>{
+ const previous=process.env.GEMINI_MODEL;
+ try{process.env.GEMINI_MODEL="test-model";assert.equal(geminiModel(),"test-model");}
+ finally{if(previous===undefined)delete process.env.GEMINI_MODEL;else process.env.GEMINI_MODEL=previous;}
+});
 
 test("Gemini 狀態區分未設定、連線成功與額度限制",async()=>{
  assert.equal((await checkGemini({key:""})).status,"not_configured");

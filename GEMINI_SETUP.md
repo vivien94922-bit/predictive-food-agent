@@ -7,7 +7,7 @@ $env:GEMINI_API_KEY = "你的 Gemini API Key"
 npm.cmd start
 ```
 
-可選擇設定 `GEMINI_MODEL`，預設為 `gemini-2.5-flash`。有設定 Gemini 金鑰時，對話解析與公開菜單搜尋優先使用 Gemini。模型失敗時，對話解析回到本機規則。
+可選擇設定 `GEMINI_MODEL`，預設為 `gemini-3.5-flash-lite`。有設定 Gemini 金鑰時，對話解析與公開菜單搜尋優先使用 Gemini。模型失敗時，對話解析回到本機規則。
 
 公開菜單使用 Google Search grounding，僅提供有來源的參考資訊。外送平台即時價格與可售狀態仍需平台資料。
 
