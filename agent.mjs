@@ -14,6 +14,22 @@ let demoOrder=null,demoTimer=null;
 const aiHistory=[];
 const aiStatus=document.createElement("small");aiStatus.setAttribute("role","status");
 aiStatus.textContent="Gemini 待連線";document.querySelector("#compose").before(aiStatus);
+const aiRetry=document.createElement("button");aiRetry.type="button";aiRetry.textContent="重試 Gemini 連線";
+aiStatus.after(aiRetry);
+async function refreshAiStatus(){
+ aiStatus.textContent="Gemini 連線檢查中…";aiRetry.disabled=true;
+ try{
+  const r=await fetch("/api/ai/status",{signal:AbortSignal.timeout(20000)});
+  if(!r.ok)throw Error();
+  const data=await r.json();
+  const labels={connected:"Gemini 已連線",not_configured:"伺服器未讀到 Gemini 金鑰，請在啟動視窗設定後重啟",
+   access_denied:"Gemini 拒絕存取，請確認金鑰與模型權限",rate_limited:"Gemini 額度或速率受限",
+   model_unavailable:"Gemini 模型無法使用",unavailable:"Gemini 連線失敗，請確認網路與模型"};
+  aiStatus.textContent=labels[data.status]||"Gemini 狀態未知";
+ }catch{aiStatus.textContent="無法檢查 Gemini，請確認伺服器已重新啟動。";}
+ finally{aiRetry.disabled=false;}
+}
+aiRetry.onclick=refreshAiStatus;refreshAiStatus();
 prefs.liked ||= [];prefs.disliked ||= [];prefs.closed ||= {};prefs.events ||= [];prefs.seen ||= {};
 const conversationLog=[];
 const save=()=>localStorage.setItem("pfa-agent",JSON.stringify(prefs));

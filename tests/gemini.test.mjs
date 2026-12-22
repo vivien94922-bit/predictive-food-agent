@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {interpretGemini,geminiPublicMenu,chatGemini} from "../src/gemini.mjs";
+import {interpretGemini,geminiPublicMenu,chatGemini,checkGemini} from "../src/gemini.mjs";
+
+test("Gemini 狀態區分未設定、連線成功與額度限制",async()=>{
+ assert.equal((await checkGemini({key:""})).status,"not_configured");
+ const request=async()=>({ok:true,json:async()=>({candidates:[{content:{parts:[{text:'{"ok":true}'}]}}]})});
+ assert.equal((await checkGemini({key:"test",request})).status,"connected");
+ assert.equal((await checkGemini({key:"test",request:async()=>({ok:false,status:429})})).status,"rate_limited");
+});
 
 test("Gemini 對話使用前文並回傳搜尋意圖",async()=>{
  let prompt="";

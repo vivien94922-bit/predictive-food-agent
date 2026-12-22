@@ -8,11 +8,23 @@ export async function geminiContent(prompt,{key=process.env.GEMINI_API_KEY,reque
   method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},
   body:JSON.stringify(body),signal:AbortSignal.timeout(grounded?45000:15000)
  });
- if(!response.ok)throw Error("Gemini 查詢失敗");
+ if(!response.ok){const error=Error("Gemini 查詢失敗");error.status=response.status;throw error;}
  const data=await response.json();
  const candidate=data.candidates?.[0];
  return {text:(candidate?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join(""),
   grounding:candidate?.groundingMetadata||{}};
+}
+export async function checkGemini(options={}){
+ const key=options.key??process.env.GEMINI_API_KEY;
+ if(!key)return {status:"not_configured"};
+ try{
+  const result=await geminiContent('回傳 JSON {"ok":true}',{...options,key});
+  if(JSON.parse(result.text).ok!==true)return {status:"unavailable"};
+  return {status:"connected"};
+ }catch(error){
+  return {status:error.status===401||error.status===403?"access_denied":
+   error.status===429?"rate_limited":error.status===404?"model_unavailable":"unavailable"};
+ }
 }
 
 export async function interpretGemini(text,options={}){

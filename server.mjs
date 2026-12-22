@@ -2,7 +2,7 @@ import {searchMenus} from "./menu-service.mjs";
 import {runAgent} from "./src/agent.mjs";
 import {lookupPublicMenu} from "./src/public-menu.mjs";
 import {formatManualAddress,normalizeAddressResults} from "./src/address.mjs";
-import {interpretGemini,geminiContent,chatGemini,estimateGemini} from "./src/gemini.mjs";
+import {interpretGemini,geminiContent,chatGemini,estimateGemini,checkGemini} from "./src/gemini.mjs";
 import {createOrderService} from "./order-service.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
@@ -36,10 +36,17 @@ const files=new Map([["/","index.html"],["/styles.css","styles.css"],["/chat.js"
 files.set("/src/handoff.mjs","src/handoff.mjs");
 export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={}) {
   const orders=createOrderService();
+  let aiCheck=null,aiCheckedAt=0;
   return createServer(async(req,res)=>{
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="GET"&&url.pathname==="/api/ai/status"){
+        if(!aiCheck||Date.now()-aiCheckedAt>30000){
+          aiCheckedAt=Date.now();aiCheck=checkGemini();
+        }
+        return send(200,await aiCheck);
+      }
       if(req.method==="POST"&&url.pathname==="/api/estimate"){
         try{
           let body="";for await(const chunk of req){body+=chunk;if(body.length>1000)return send(413,{estimate:null});}
