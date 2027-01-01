@@ -12,6 +12,7 @@ import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
 import {fetchNearbyShops} from "./foodpanda.mts";
 import {parseRequest} from "./request.mjs";
+import {deploymentAccess,listenHost} from "./src/deployment-access.mjs";
 
 export function validCoordinates(lat, lon) {
   return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180;
@@ -53,6 +54,12 @@ export function createApp({demoMode=false,demoClock=Date.now,nearby=fetchNearbyS
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="GET"&&url.pathname==="/healthz")return send(200,{status:"ok"});
+      const access=deploymentAccess(req,process.env.APP_ACCESS_PASSWORD);
+      if(!access.allowed){
+        if(access.status===401)res.setHeader("WWW-Authenticate",'Basic realm="Food Assistant", charset="UTF-8"');
+        return send(access.status,{error:"需要登入或請求來源不受允許"});
+      }
       if(req.method==="GET"&&url.pathname==="/api/demo/info"){
         return send(200,demoMode?{enabled:true,...demoContext}:{enabled:false});
       }
@@ -220,7 +227,7 @@ export function createApp({demoMode=false,demoClock=Date.now,nearby=fetchNearbyS
   });
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  createApp().listen(Number(process.env.PORT||3000),"127.0.0.1",()=>console.log("食刻 http://127.0.0.1:"+(process.env.PORT||3000)));
+  createApp().listen(Number(process.env.PORT||3000),listenHost(),()=>console.log("食刻服務已啟動"));
 }
 
 

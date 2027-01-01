@@ -1,3 +1,4 @@
+import {liveFoodSuggestions,describeWeather,mealRecommendationContext} from "./agent-logic.mjs";
 import {evaluateAlarm,classifyEvent} from "./src/alarm.mjs";
 import {recordFeedback} from "./src/learning.mjs";
 import {createMuseChatFlow} from "./muse-chat.mjs";
@@ -31,6 +32,7 @@ if(!Number.isFinite(prefs.budget)||prefs.budget<=0)prefs.budget=defaults.budget;
 if(!prefs.closed||typeof prefs.closed!=="object"||Array.isArray(prefs.closed))prefs.closed={};
 let coords=null,weather="天氣取得中",lastIntent={},lastShops=[],selected=null,lastCheck=0,home=false,place="",providerStatus="",shopCache=null,currentAddress="";
 let demoOrder=null,demoTimer=null;
+let liveShops=[],liveMenu=[],liveSuggestionRequest=0,foodFilter={};
 const watching=new Set();
 const aiHistory=[];
 const aiStatus=document.createElement("small");aiStatus.setAttribute("role","status");
@@ -77,11 +79,16 @@ function updateContext(){
  context.textContent=new Date().toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit"})+" · "+position+" · "+weather+(providerStatus?" · "+providerStatus:"");
 }
 let locationAttempt=0;
+function clearLiveSuggestions(){
+ liveSuggestionRequest++;liveShops=[];liveMenu=[];renderFoodChoices(foodFilter);
+}
+
 async function locate(){
  if(demoMode){
   coords={lat:demoInfo.lat,lon:demoInfo.lon};currentAddress=demoInfo.address;weather=demoInfo.weather;providerStatus="測試店家";updateContext();check();return;
  }
  const attempt=++locationAttempt;
+ coords=null;clearLiveSuggestions();
  weather="正在定位";currentAddress="";updateContext();
  try{
   if(!navigator.geolocation)throw new Error("定位不可用");
@@ -96,7 +103,7 @@ async function locate(){
     const r=await fetch("https://api.open-meteo.com/v1/forecast?"+q,{signal:AbortSignal.timeout(8000)});
     if(!r.ok)throw Error();const d=(await r.json()).current;
     if(attempt!==locationAttempt)return;
-    weather=(d.weather_code>=51?"雨雪":d.weather_code===0?"晴":"多雲")+" "+d.temperature_2m+"°C";
+    weather=describeWeather(d);
    }catch{if(attempt===locationAttempt)weather="天氣暫時無法取得";}
    if(attempt===locationAttempt)updateContext();
   };
@@ -148,7 +155,7 @@ function manual(){
   if(!data.results.length)throw Error("找不到這個門牌，請確認縣市、行政區與路名。");
   say("找到地址候選，請選擇正確位置。");
   choices(data.results.map(r=>[r.label,()=>{
-   locationAttempt++;coords={lat:r.lat,lon:r.lon};place=base;currentAddress=base;
+   locationAttempt++;clearLiveSuggestions();coords={lat:r.lat,lon:r.lon};place=base;currentAddress=base;
    prefs.deliveryFloor=v.floor.trim();prefs.deliveryFloorAddress=base;save();
    weather="正在取得天氣";updateContext();refreshWeather();loadShops(coords).catch(()=>{});
    say("已設定位置："+base+(v.floor?" "+v.floor:""));choices([]);
@@ -259,7 +266,7 @@ async function search(text,aiQuery){
  const menuQuery=general?"":(/口渴|好渴|很渴|有點渴|超渴|渴了|嘴巴好乾|喉嚨好乾/.test(text)?"飲料":text.replace(/我要吃|我想吃|想吃|想喝|幫我訂|幫我找|我要|想找|搜尋|推薦|預算\s*\d+\s*元?/g," ").replace(/[，。！？,]/g," ").trim()).replace(/麥當勞|摩斯漢堡|星巴克/g," $& ");
  const menu=await searchMenu(menuQuery,general,resolvedText);
  if(menu==="shown")return;
-  const data=await loadShops(coords);if(!(await museChat.enabled())&&data.sources?.uberEats==="not_configured")say("Uber Eats 尚未設定授權資料來源。");else if(!(await museChat.enabled())&&data.sources?.uberEats==="unavailable")say("Uber Eats 資料暫時無法取得。");if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");lastShops=rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,prefs);
+  const data=await loadShops(coords);if(!(await museChat.enabled())&&data.sources?.uberEats==="not_configured")say("Uber Eats 尚未設定授權資料來源。");else if(!(await museChat.enabled())&&data.sources?.uberEats==="unavailable")say("Uber Eats 資料暫時無法取得。");if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");lastShops=rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,{...prefs,contextTerms:general?mealRecommendationContext(new Date(),prefs.times,weather.includes("雨")).terms:[]});
   if(!lastShops.length){say("附近目前沒有查到符合「"+(intent.query||intent.category||intent.brand||"需求")+"」的營業店家。可以換個品項或調整預算再試。");return;}
   say((general?"依距離、評價與已知偏好推薦前三名。": "附近較符合需求的店家如下。")+"品項、成分與完整價格仍需確認。");
   const recent=prefs.records.find(r=>r.feedback);if(recent?.feedback.detail?.includes("甜"))say("上次回饋提到甜度，本次可優先選無糖或低糖。");
@@ -589,10 +596,10 @@ function check(){
  prefs.lastRemindedAt={...(prefs.lastRemindedAt||{}),[decision.key]:now.toISOString()};
  prefs.reminderCounts={...(prefs.reminderCounts||{}),[decision.key]:(prefs.reminderCounts?.[decision.key]||0)+1};
  save();
- const previous=prefs.records.find(r=>r.feedback?.rating>=4);
- const guess=previous?previous.item:weather.includes("雨")?"熱湯麵":["飯糰","便當","麵食","清淡小吃","甜點"][decision.index];
+ const suggestion=liveFoodSuggestions(liveShops,liveMenu,{...prefs,contextTerms:mealRecommendationContext(now,prefs.times,weather.includes("雨")).terms})[0];
+ const guess=suggestion?"附近「"+suggestion.shop+"」的"+suggestion.label:"附近目前營業的餐點";
  say(decision.message+" 我猜你可能想吃"+guess+"，要幫你找嗎？");
- choices([["要",()=>send("想吃"+guess)],["我已經用餐過",()=>{prefs.closed[decision.key]=true;delete prefs.pending;save();choices([]);say("已記錄這餐用過餐，這餐不再提醒。");}],
+ choices([["要",()=>send("推薦")],["我已經用餐過",()=>{prefs.closed[decision.key]=true;delete prefs.pending;save();choices([]);say("已記錄這餐用過餐，這餐不再提醒。");}],
   ["稍後再問",()=>{prefs.snoozeUntil={...(prefs.snoozeUntil||{}),[decision.key]:new Date(Date.now()+1800000).toISOString()};save();say("好的，30 分鐘後再提醒。");choices([]);}],["行事曆／住家",contextSettings]]);
 }
 const greetingNow=new Date();
@@ -624,20 +631,35 @@ async function refreshWeather(){
   const q=new URLSearchParams({latitude:coords.lat,longitude:coords.lon,current:"temperature_2m,weather_code"});
   const r=await fetch("https://api.open-meteo.com/v1/forecast?"+q,{signal:AbortSignal.timeout(8000)});
   if(!r.ok)throw Error();const d=(await r.json()).current;
-  weather=(d.weather_code>=51?"雨雪":d.weather_code===0?"晴":"多雲")+" "+d.temperature_2m+"°C";
+  weather=describeWeather(d);
  }catch{weather="天氣暫時無法取得";}updateContext();
 }
 
 async function loadShops(location){
  const key=location.lat+","+location.lon;
- if(shopCache?.key===key&&Date.now()-shopCache.at<60000)return shopCache.data;
+ if(shopCache?.key===key&&Date.now()-shopCache.at<60000){if(!liveShops.length)refreshLiveSuggestions(location,shopCache.data);return shopCache.data;}
  const r=await fetch("/api/shops?"+new URLSearchParams(location),{signal:AbortSignal.timeout(15000)});
  if(!r.ok)throw Error("店家來源無法使用");
  const data=await r.json();
  shopCache={key,at:Date.now(),data};
  const label=x=>x==="test"?"測試資料":x==="connected"?"已連線":x==="not_configured"?"未設定":"暫不可用";
  providerStatus="Foodpanda "+label(data.sources?.foodpanda)+" / Uber Eats "+(await museChat.enabled()?"Muse 已設定（待搜尋）":label(data.sources?.uberEats));
- updateContext();return data;
+ if(coords&&coords.lat===location.lat&&coords.lon===location.lon){updateContext();refreshLiveSuggestions(location,data);}return data;
+}
+
+async function refreshLiveSuggestions(location,data){
+ const request=++liveSuggestionRequest;
+ liveShops=Array.isArray(data.shops)?data.shops:[];liveMenu=[];
+ renderFoodChoices(foodFilter);
+ try{
+  const r=await fetch("/api/menu/search",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({...location,query:"",popular:false,budget:prefs.budget,hard:prefs.hard,disliked:prefs.disliked}),
+   signal:AbortSignal.timeout(15000)});
+  if(!r.ok)return;
+  const result=await r.json();
+  if(request!==liveSuggestionRequest||!coords||coords.lat!==location.lat||coords.lon!==location.lon)return;
+  if(result.status==="connected"&&Array.isArray(result.items)){liveMenu=result.items;renderFoodChoices(foodFilter);}
+ }catch{/* Shop cuisines remain available when the menu gateway is offline. */}
 }
 
 function watchOrder(id,initial){
@@ -691,11 +713,19 @@ async function searchMenu(query,popular,text){
 
 
 function renderFoodChoices(intent={}){
+ foodFilter=intent;
  const root=document.querySelector("#food-options");root.replaceChildren();
- document.querySelector("#food-hint").textContent="搜尋建議，實際供應以平台菜單為準。也可以直接在對話輸入需求。";
- for(const option of foodChoiceOptions(intent)){
-  const b=document.createElement("button");b.type="button";b.textContent=option.label;
-  b.onclick=()=>send(option.query);root.append(b);
+ const hint=document.querySelector("#food-hint");
+ const contextTerms=mealRecommendationContext(new Date(),prefs.times,weather.includes("雨")).terms;
+ const suggestions=liveFoodSuggestions(liveShops,liveMenu,{...prefs,contextTerms});
+ const terms=[intent.query,intent.category,intent.brand].filter(Boolean);
+ const matching=terms.length?suggestions.filter(s=>terms.some(t=>[s.label,s.shop].join(" ").includes(t))):suggestions;
+ hint.textContent=!coords?"請先允許定位或輸入地址。":matching.length?
+  "依附近營業店家資料推薦。料理類別不代表特定品項仍有供應。":"目前沒有符合條件的即時資料，可直接輸入需求重試。";
+ for(const option of matching){
+  const b=document.createElement("button");b.type="button";
+  b.textContent=option.label+(option.kind==="menu"?" · NT$ "+option.price:" · 料理類別")+" · "+option.shop;
+  b.onclick=()=>send("想吃"+option.label);root.append(b);
  }
 }
 renderFoodChoices();

@@ -40,6 +40,8 @@ export async function chatGemini(text,history=[],options={}){
  const result=await geminiContent("你是飯糰助理，用繁體中文親切簡短對話。理解口語與前文。"+
   "回傳 JSON {reply:string,kind:'food'|'chat'|'clarify',query:string}。"+
   "food 時 query 填具體搜尋品項或類別，保留品牌與明確需求。"+
+  "使用者只想要一般附近推薦時，kind 為 food 且 query 為空字串。"+
+  "聊天與搜尋需求不明確時使用 clarify，提出簡短問題。"+
   "不編造店家、價格或訂單結果，不自行確認下單。無法理解時詢問。\n"+
   JSON.stringify({history,text}),options);
  const obj=JSON.parse(result.text);
