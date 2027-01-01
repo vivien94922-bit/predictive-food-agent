@@ -78,7 +78,7 @@ export function inQuietTime(hh,a,b){
  if(a===b)return false;
  return a<b?hh>=a&&hh<b:hh>=a||hh<b;
 }
-export function parseCalendar(ics){
+export function parseCalendar(ics,classify){
  const unfolded=ics.replace(/\r?\n[ \t]/g,"");
  const events=[];
  for(const block of unfolded.split("BEGIN:VEVENT").slice(1)){
@@ -90,8 +90,9 @@ export function parseCalendar(ics){
   const [,y,mo,d,h,mi,sec,z]=m;
   const date=z?new Date(Date.UTC(+y,+mo-1,+d,+h,+mi,+(sec||0))):new Date(+y,+mo-1,+d,+h,+mi,+(sec||0));
   if(!Number.isFinite(date.getTime()))continue;
-  if(/咖啡|朋友|聚會|約會|聚餐|coffee|café|cafe/i.test(summary)){
-   events.push({id:uid+":"+date.toISOString(),start:date.toISOString(),kind:"社交行程"});
+  const kind=typeof classify==="function"?classify(summary):/咖啡|朋友|聚會|約會|聚餐|coffee|café|cafe/i.test(summary)?"social":"other";
+  if(kind==="social"||kind==="busy"){
+   events.push({id:uid+":"+date.toISOString(),start:date.toISOString(),kind:kind==="social"?"社交行程":"busy"});
   }
  }
  return events;

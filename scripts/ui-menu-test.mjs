@@ -4,15 +4,16 @@ import {createApp} from "../server.mjs";
 // Local browser test. All menu data is explicitly simulated.
 const server=createApp();
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
-const browser=await chromium.launch({headless:true});
+let browser;
 try{
+ browser=await chromium.launch({headless:true});
  const context=await browser.newContext({geolocation:{latitude:24.95,longitude:121.24},permissions:["geolocation"]});
  const page=await context.newPage();
  let publicFound=true;
  await page.addInitScript(()=>localStorage.setItem("pfa-agent",JSON.stringify({
   active:true,setupComplete:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,hard:[],records:[],closed:{}
  })));
- await page.route("**/*",async route=>{
+ await context.route("**/*",async route=>{
   const url=new URL(route.request().url());
   if(url.hostname!=="127.0.0.1")return route.abort();
   if(url.pathname==="/api/shops")return route.fulfill({json:{shops:[{
@@ -22,10 +23,15 @@ try{
    return route.fulfill({json:{status:"not_configured",items:[],sourceStatus:"not_configured",candidates:[]}});
   if(url.pathname==="/api/public-menu")return route.fulfill({json:publicFound?{status:"found",
    items:[{name:"測試蛋餅",price:50,source:"https://example.com/menu"}]}:{status:"no_results",items:[]}});
+  if(url.pathname.startsWith("/api/muse-")&&url.pathname.endsWith("/config"))return route.fulfill({json:{enabled:false}});
+  if(url.pathname==="/api/chat")return route.fulfill({json:{status:"not_configured"}});
+  if(url.pathname==="/api/ai/status")return route.fulfill({json:{status:"not_configured"}});
+  if(url.pathname==="/api/order/companion")return route.fulfill({json:{reply:null}});
   if(url.pathname==="/api/estimate")return route.fulfill({json:{estimate:null}});
   return route.continue();
  });
  await page.goto("http://127.0.0.1:"+server.address().port);
+ await page.locator("#context").filter({hasText:"Foodpanda 已連線"}).waitFor();
  await page.locator("#input").fill("推薦");
  await page.locator("#compose button[type=submit]").click();
  await page.getByRole("button",{name:"選這家"}).first().click();
@@ -33,7 +39,7 @@ try{
  await page.locator("dialog select").first().selectOption({label:"測試蛋餅 · NT$ 50"});
  await page.locator("dialog select").nth(1).selectOption("現金");
  await page.getByLabel("本次外送地址", {exact:false}).fill("測試地址");
- await page.locator("dialog button[type=submit]").click();
+ await page.locator("dialog[open] button[type=submit]").click();
  await page.locator("#input").fill("我要改兩份，改好後送出");
  await page.locator("#compose button[type=submit]").click();
  await page.getByText(/已改為 2 份/).waitFor();
@@ -41,11 +47,18 @@ try{
  await page.getByRole("button",{name:"不滿意"}).waitFor({timeout:20000});
  await page.getByRole("button",{name:"不滿意"}).click();
  const penalties=await page.evaluate(()=>JSON.parse(localStorage.getItem("pfa-agent")).demoPenalties);
+ const profile=await page.evaluate(()=>JSON.parse(localStorage.getItem("pfa-agent")).learningProfile);
+ if(profile?.weights?.["測試蛋餅"]!==-2)throw Error("E 模組未記錄回饋");
  if(!penalties?.["測試早餐店"])throw Error("未記錄負面回饋");
  publicFound=false;
  await page.getByRole("button",{name:"選這家"}).first().click();
  await page.getByLabel("想吃的品項").fill("海鮮丼");
  await page.getByRole("status").filter({hasText:"假設外送費"}).waitFor();
  if(await page.getByLabel(/平台顯示的品項價格/).count())throw Error("不應要求輸入價格");
- console.log("選餐、修改數量、模擬追蹤與回饋測試通過");
-}finally{await browser.close();await new Promise(r=>server.close(r));}
+ const corrupt=await context.newPage();
+ await corrupt.addInitScript(()=>localStorage.setItem("pfa-agent","{broken"));
+ await corrupt.goto("http://127.0.0.1:"+server.address().port);
+ await corrupt.locator("dialog[open]").first().waitFor();
+ await corrupt.close();
+ console.log("選餐、修改數量、模擬追蹤、回饋與損毀設定復原測試通過");
+}finally{await browser?.close();await new Promise(r=>server.close(r));}

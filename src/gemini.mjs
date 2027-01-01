@@ -54,12 +54,23 @@ export async function estimateGemini(shop,item,options={}){
  return JSON.parse(result.text);
 }
 
+function extractJsonArray(text){
+ const cleaned=String(text||"").trim().replace(/^```(?:json)?\s*|\s*```$/g,"").trim();
+ try{return JSON.parse(cleaned);}catch{}
+ const match=cleaned.match(/\[[\s\S]*\]/);
+ if(!match)return null;
+ try{return JSON.parse(match[0]);}catch{return null;}
+}
+
 export async function geminiPublicMenu(shop,options={}){
- const result=await geminiContent("搜尋台灣店家「"+shop+"」公開菜單。只列可找到來源的品項與新台幣參考價。"+
-  '回傳 JSON 陣列，每項含 name、price。找不到此分店價格回傳 []。不可宣稱為外送即時價。',{...options,grounded:true});
- let rows;try{rows=JSON.parse(result.text.replace(/^```(?:json)?\s*|\s*```$/g,""));}catch{return {status:"no_results",items:[]};}
+ // 移除平台內部店號（例如「麥當勞 (S338 中壢環中東店)」→「麥當勞（中壢環中東店）」），避免干擾公開菜單搜尋。
+ const queryShop=String(shop||"").replace(/\s*[（(][A-Za-z0-9_-]+\s+([^）)]+)[）)]/g,"（$1）").trim();
+ const result=await geminiContent("搜尋台灣店家「"+queryShop+"」公開菜單（連鎖品牌可查台灣官方公開參考價）。只列可找到來源的品項與新台幣參考價。"+
+  '只回傳 JSON 陣列，每項含 name、price（純數字），不要加額外說明文字。找不到價格回傳 []。不可宣稱為外送即時價。',{...options,grounded:true});
+ const rows=extractJsonArray(result.text);
+ if(!Array.isArray(rows))return {status:"no_results",items:[]};
  const chunks=result.grounding.groundingChunks||[],supports=result.grounding.groundingSupports||[];
- const items=(Array.isArray(rows)?rows:[]).flatMap(row=>{
+ const items=rows.flatMap(row=>{
   if(typeof row.name!=="string"||!Number.isFinite(row.price)||row.price<=0)return [];
   const support=supports.find(s=>s.segment?.text?.includes(row.name));
   const source=support?.groundingChunkIndices?.map(i=>chunks[i]?.web?.uri).find(u=>typeof u==="string"&&u.startsWith("https://"));

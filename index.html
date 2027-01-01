@@ -1,3 +1,21 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Predictive Food Agent</title><link rel="stylesheet" href="/styles.css"></head><body><main class="agent"><header><div class="mark">✦</div><div><strong>飯糰助理</strong><small>Predictive Food Agent</small></div><button id="settings">設定</button></header><div class="location-bar"><div id="context" class="context" role="status">尚未定位</div><button id="locate" type="button">啟用／重新定位</button></div><small class="location-note">定位資訊用於查詢附近店家與天氣。手動地址透過 OpenStreetMap Nominatim 查詢位置。</small><section id="thread" aria-live="polite"></section><div id="quick"></div><details id="food-picker" open><summary>點選想吃的品項</summary><small id="food-hint">搜尋建議，實際供應以平台菜單為準。也可以直接在對話輸入需求。</small><div id="food-options" class="chips"></div></details><form id="compose"><input id="input" placeholder="告訴我想吃什麼…" required autocomplete="off"><button type="button" id="voice" aria-label="語音輸入">語音</button><button type="submit">送出</button></form><small class="foot">店家資料以平台即時回傳為準。訂餐請求尚未送至平台。</small></main><script type="module" src="/agent.mjs"></script></body></html>
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Predictive Food Agent</title><link rel="stylesheet" href="/styles.css"></head><body><main class="agent"><header><div class="mark">✦</div><div><strong>飯糰助理</strong><small>Predictive Food Agent</small></div><button id="muse-quote-open" type="button" hidden>Muse 報價</button><button id="settings">設定</button></header><div class="location-bar"><div id="context" class="context" role="status">尚未定位</div><button id="locate" type="button">啟用／重新定位</button></div><small class="location-note">定位資訊用於查詢附近店家與天氣。手動地址透過 OpenStreetMap Nominatim 查詢位置。</small><section id="thread" aria-live="polite"></section><div id="quick"></div><details id="food-picker" open><summary>點選想吃的品項</summary><small id="food-hint">搜尋建議，實際供應以平台菜單為準。也可以直接在對話輸入需求。</small><div id="food-options" class="chips"></div></details><form id="compose"><input id="input" placeholder="告訴我想吃什麼…" required autocomplete="off"><button type="button" id="voice" aria-label="語音輸入">語音</button><button type="submit">送出</button></form><small class="foot">店家資料以平台即時回傳為準。訂餐請求尚未送至平台。</small></main><dialog id="muse-quote-dialog" aria-labelledby="muse-quote-title">
+<form id="muse-quote-form">
+<h2 id="muse-quote-title">Muse 真實報價查詢</h2>
+<p>只查詢 Uber Eats 真實價格。不會自動下單、付款或變更購物車。</p>
+<label>店家（含分店）<input name="shop" required maxlength="120" placeholder="例如：飯丸屋 桃園中壢店"></label>
+<label>餐點與必要選項<input name="item" required maxlength="120" placeholder="例如：沖繩經典飯糰，無特殊選項"></label>
+<label>數量<input name="quantity" type="number" min="1" max="20" value="1" required></label>
+<label>配送地址（可使用公開地標地址）<input name="address" required minlength="4" maxlength="240"></label>
+<label class="muse-consent"><input name="consent" type="checkbox" required>同意將以上資料送往 Render 雲端與 Muse 查詢報價（資料庫預計 24 小時後清除）。</label>
+<div class="actions"><button type="submit" id="muse-quote-create">建立報價任務</button><button type="button" id="muse-quote-close">關閉</button></div>
+</form>
+<section id="muse-quote-result" aria-live="polite">
+<p id="muse-quote-status">尚未建立任務</p>
+<label>任務編號<input id="muse-quote-id" placeholder="建立任務後自動填入"></label>
+<div class="actions"><button id="muse-quote-refresh" type="button">查詢任務狀態</button><button id="muse-quote-copy" type="button">複製 Muse 查價指令</button></div>
+<pre id="muse-quote-output"></pre>
+</section>
+</dialog>
+<script type="module" src="/agent.mjs"></script><script type="module" src="/muse-quote-ui.mjs"></script></body></html>
 
 

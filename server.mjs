@@ -1,9 +1,11 @@
+import {demoContext,demoShops,searchDemoMenu,demoMenu} from "./src/demo-fixtures.mjs";
 import {searchMenus} from "./menu-service.mjs";
 import {runAgent} from "./src/agent.mjs";
 import {lookupPublicMenu} from "./src/public-menu.mjs";
 import {formatManualAddress,normalizeAddressResults} from "./src/address.mjs";
 import {interpretGemini,geminiContent,chatGemini,estimateGemini,checkGemini} from "./src/gemini.mjs";
 import {createOrderService} from "./order-service.mjs";
+import {createMuseQuoteClient,isLocalQuoteRequest} from "./muse-quote-client.mjs";
 import {collectProviders} from "./providers.mjs";
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
@@ -34,13 +36,69 @@ export async function interpret(text, key=process.env.OPENAI_API_KEY) {
 }
 const files=new Map([["/","index.html"],["/styles.css","styles.css"],["/chat.js","chat.js"],["/request.mjs","request.mjs"],["/agent.mjs","agent.mjs"],["/agent-logic.mjs","agent-logic.mjs"]]);
 files.set("/src/handoff.mjs","src/handoff.mjs");
-export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={}) {
-  const orders=createOrderService();
+files.set("/src/alarm.mjs","src/alarm.mjs");
+files.set("/src/learning.mjs","src/learning.mjs");
+files.set("/muse-quote-ui.mjs","muse-quote-ui.mjs");
+files.set("/muse-chat.mjs","muse-chat.mjs");
+export function createApp({demoMode=false,demoClock=Date.now,nearby=fetchNearbyShops,interpretRequest=interpret,menuSearch=searchMenus,orders=createOrderService(),museQuotes=createMuseQuoteClient(),museSearch=createMuseQuoteClient({kind:"search"}),museCart=createMuseQuoteClient({kind:"cart"})}={}) {
+  if(demoMode){
+    // Ignore all real integration credentials in offline demo.
+    menuSearch=async data=>searchDemoMenu(data);
+    orders=createOrderService({config:{ENABLE_ORDER_SIMULATION:"1"},clock:demoClock,request:async()=>{throw Error("示範模式禁止外部送單");}});
+    museQuotes=museSearch=museCart={enabled:false,create:async()=>{throw Object.assign(Error("示範模式不使用 Muse"),{status:503});},get:async()=>{throw Object.assign(Error("示範模式不使用 Muse"),{status:503});}};
+  }
+  const stringList=x=>Array.isArray(x)?x.filter(v=>typeof v==="string").slice(0,50):[];
   let aiCheck=null,aiCheckedAt=0;
   return createServer(async(req,res)=>{
     const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(data));};
     try{
       const url=new URL(req.url,"http://localhost");
+      if(req.method==="GET"&&url.pathname==="/api/demo/info"){
+        return send(200,demoMode?{enabled:true,...demoContext}:{enabled:false});
+      }
+      if(demoMode){
+        if(req.method==="GET"&&url.pathname==="/api/health")return send(200,{status:"ok",version:"1.0.0",demo:true,services:{gemini:"not_configured",menu:"test_data",muse:{search:false,quote:false,cart:false},orders:orders.capabilities()}});
+        if(req.method==="GET"&&url.pathname==="/api/ai/status")return send(200,{status:"not_configured",demo:true});
+        if(req.method==="POST"&&url.pathname==="/api/chat"){req.resume();return send(200,{status:"not_configured",demo:true});}
+        if(req.method==="POST"&&url.pathname==="/api/estimate"){req.resume();return send(200,{estimate:null});}
+        if(req.method==="POST"&&url.pathname==="/api/order/companion"){req.resume();return send(200,{reply:null});}
+        if(req.method==="POST"&&url.pathname==="/api/public-menu"){req.resume();return send(200,{status:"not_configured",items:[]});}
+        if(req.method==="POST"&&url.pathname==="/api/address/search"){req.resume();return send(200,{results:[{label:demoContext.address,lat:demoContext.lat,lon:demoContext.lon}]});}
+      }
+      if(req.method==="GET"&&url.pathname==="/api/health"){
+        return send(200,{status:"ok",version:"1.0.0",services:{gemini:process.env.GEMINI_API_KEY?"configured":"not_configured",menu:process.env.MENU_GATEWAY_URL?"configured":process.env.ENABLE_MENU_TEST_DATA==="1"?"test_data":"not_configured",muse:{search:museSearch.enabled,quote:museQuotes.enabled,cart:museCart.enabled},orders:orders.capabilities()}});
+      }
+      // Muse 報價任務獨立於正式下單流程，只允許本機網站使用
+      if(["/api/muse-quotes","/api/muse-search","/api/muse-cart-preview"].some(base=>url.pathname===base||url.pathname.startsWith(base+"/"))){
+        const isSearch=url.pathname==="/api/muse-search"||url.pathname.startsWith("/api/muse-search/");
+        const isCart=url.pathname==="/api/muse-cart-preview"||url.pathname.startsWith("/api/muse-cart-preview/");
+        const base=isCart?"/api/muse-cart-preview":isSearch?"/api/muse-search":"/api/muse-quotes";
+        const client=isCart?museCart:isSearch?museSearch:museQuotes;
+        if(!isLocalQuoteRequest(req))return send(403,{error:"僅允許本機飯糰助理網站使用"});
+        res.setHeader("Cache-Control","no-store");
+        try{
+          if(req.method==="GET"&&url.pathname===base+"/config")
+            return send(200,{enabled:client.enabled});
+          if(req.method==="POST"&&url.pathname===base){
+            if((req.headers["content-type"]||"").split(";")[0].trim().toLowerCase()!=="application/json")
+              return send(415,{error:"Content-Type 必須為 application/json"});
+            const chunks=[];let size=0;
+            for await(const chunk of req.iterator({destroyOnReturn:false})){
+              size+=chunk.length;
+              if(size>4096){req.resume();return send(413,{error:"內容過長"});}
+              chunks.push(chunk);
+            }
+            let data;try{data=JSON.parse(Buffer.concat(chunks).toString("utf8"));}
+            catch{return send(400,{error:"Invalid JSON"});}
+            const result=await client.create(data);return send(result.status,result.data);
+          }
+          if(req.method==="GET"&&url.pathname.startsWith(base+"/")){
+            const result=await client.get(url.pathname.slice(base.length+1));
+            return send(result.status,result.data);
+          }
+          return send(404,{error:"找不到報價 API"});
+        }catch(e){return send(e.status||503,{error:e.status?e.message:"報價服務暫時無法使用"});}
+      }
       if(req.method==="GET"&&url.pathname==="/api/ai/status"){
         if(!aiCheck||Date.now()-aiCheckedAt>30000){
           aiCheckedAt=Date.now();aiCheck=checkGemini();
@@ -106,11 +164,11 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
           if(!validCoordinates(d.lat,d.lon)||typeof d.text!=="string"||!d.text.trim()||d.text.length>1000)
             return send(400,{error:"需求格式錯誤"});
           let sourceStatus="unavailable";
-          const result=await runAgent({text:d.text,previous:{budget:Number.isFinite(d.budget)&&d.budget>0?d.budget:200,
-            hard:Array.isArray(d.hard)?d.hard.filter(x=>typeof x==="string").slice(0,50):[]},
+          const result=await runAgent({text:d.text,...(demoMode?{model:async()=>null}:{}),previous:{budget:Number.isFinite(d.budget)&&d.budget>0?d.budget:200,
+            hard:stringList(d.hard)},
             search:async intent=>{
               const query=[intent.brand,intent.query||intent.category].filter(Boolean).join(" ");
-              const data=await searchMenus({lat:d.lat,lon:d.lon,query,popular:false,budget:intent.budget,hard:intent.hard,disliked:[]});
+              const data=await menuSearch({lat:d.lat,lon:d.lon,query,popular:false,budget:intent.budget,hard:intent.hard,disliked:stringList(d.disliked),liked:stringList(d.liked)});
               sourceStatus=data.status;return data.items;
             }});
           return send(200,{...result,sourceStatus});
@@ -128,28 +186,29 @@ export function createApp({nearby=fetchNearbyShops,interpretRequest=interpret}={
           const d=JSON.parse(body);
           if(!validCoordinates(d.lat,d.lon)||!Number.isFinite(d.budget)||d.budget<=0||
              typeof d.query!=="string"||d.query.length>100)return send(400,{error:"搜尋條件格式錯誤"});
-          const list=x=>Array.isArray(x)?x.filter(v=>typeof v==="string").slice(0,50):[];
-          return send(200,await searchMenus({...d,hard:list(d.hard),disliked:list(d.disliked)}));
+          return send(200,await menuSearch({...d,hard:stringList(d.hard),disliked:stringList(d.disliked),liked:stringList(d.liked)}));
         }catch(e){return send(503,{error:e.message});}
       }
       if(req.method==="POST"&&["/api/quotes","/api/orders"].includes(url.pathname)){
         try{
           let body="";for await(const chunk of req){body+=chunk;if(body.length>10000)return send(413,{error:"內容過長"});}
           const data=JSON.parse(body);
+          if(demoMode&&url.pathname==="/api/quotes"&&(data.mode!=="simulation"||!demoMenu.some(x=>x.channel===data.channel&&x.shopCode===data.shopCode&&x.shop===data.shop&&x.name===data.item)))return send(400,{error:"示範模式僅允許已列出的測試餐點及模擬訂單"});
           const result=url.pathname==="/api/quotes"?await orders.quote(data):await orders.submit(data.quoteId,data.confirmed===true);
           return send(200,result);
         }catch(e){return send(400,{error:e.message});}
       }
       if(req.method==="GET"&&url.pathname==="/api/shops"){
         const lat=Number(url.searchParams.get("lat")),lon=Number(url.searchParams.get("lon"));
-        if(!url.searchParams.has("lat")||!url.searchParams.has("lon")||!validCoordinates(lat,lon))return send(400,{error:"位置格式錯誤"});
+        if(!url.searchParams.get("lat")?.trim()||!url.searchParams.get("lon")?.trim()||!validCoordinates(lat,lon))return send(400,{error:"位置格式錯誤"});
+        if(demoMode)return send(200,{shops:demoShops,comparisons:[],sources:{foodpanda:"test",uberEats:"test"},demo:true});
         return send(200,await collectProviders(lat,lon,{foodpanda:nearby}));
       }
       if(req.method==="POST"&&url.pathname==="/api/interpret"){
         let body="";for await(const chunk of req){body+=chunk;if(body.length>4000)return send(413,{error:"內容過長"});}
         const data=JSON.parse(body);
         if(typeof data.text!=="string"||!data.text.trim()||data.text.length>1000)return send(400,{error:"需求格式錯誤"});
-        return send(200,await interpretRequest(data.text,data.local?"":undefined));
+        return send(200,demoMode?{...parseRequest(data.text),model:"local"}:await interpretRequest(data.text,data.local?"":undefined));
       }
       if(req.method==="GET"&&files.has(url.pathname)){
         const file=files.get(url.pathname);
