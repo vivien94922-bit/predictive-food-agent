@@ -7,3 +7,19 @@
 .friendly-settings{width:min(560px,94vw);max-width:94vw;max-height:88dvh;overflow:auto;padding:22px}.friendly-settings h2{margin:0}.friendly-settings p{color:#607061;font-size:14px}.friendly-settings fieldset{border:1px solid #dbe4d5;border-radius:14px;margin:16px 0;padding:12px}.friendly-settings legend{font-weight:700;padding:0 5px}.chips{display:flex;flex-wrap:wrap;gap:7px}.chips button{border-radius:20px;padding:6px 12px}.chips button[aria-pressed=true]{background:#24543d;color:white;border-color:#24543d}.friendly-settings details{margin-top:10px;font-size:14px}.friendly-settings summary{cursor:pointer;color:#326246}.friendly-settings details input,.friendly-settings select{border:1px solid #c6d5bf;border-radius:8px;padding:7px;margin:4px}.friendly-settings fieldset label{display:flex;justify-content:space-between;align-items:center;padding:3px 0}.friendly-settings .actions{position:sticky;bottom:-22px;background:#fffef9;padding:10px 0}.friendly-settings .actions button:first-child{background:#24543d;color:white}
 
 #food-picker{border:1px solid #dbe4d5;border-radius:12px;padding:8px 12px;margin:4px 0;background:#f8faf4}#food-picker summary{cursor:pointer;color:#315a40;font-weight:650}#food-picker small{margin:4px 0 8px}#food-picker .chips button{padding:5px 12px;border-radius:20px}.agent #thread{min-height:80px}@media(max-width:600px){#food-picker .chips{gap:4px}#food-picker .chips button{font-size:13px}}
+
+header #muse-quote-open{margin-left:auto}header #settings{margin-left:0}
+#muse-quote-dialog{width:min(530px,94vw);max-width:94vw;max-height:90dvh;overflow:auto;padding:20px}
+#muse-quote-dialog h2{margin:0;font-size:21px}
+#muse-quote-dialog p{font-size:14px;margin:7px 0}
+#muse-quote-dialog .muse-consent{display:flex;align-items:start;gap:8px;font-size:13px}
+#muse-quote-dialog input[type=checkbox]{flex:none}
+#muse-quote-create{background:#24543d;color:white}
+#muse-quote-dialog button:disabled{opacity:.5;cursor:wait}
+#muse-quote-result{border-top:1px solid #dbe1d5;margin-top:16px;padding-top:10px}
+#muse-quote-output{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:14px;margin:8px 0}
+@media(max-width:450px){header #muse-quote-open,header #settings{font-size:12px;padding:5px 7px}header strong{font-size:17px}}
+
+.demo-banner{background:#fff2cc;color:#634400;border:1px solid #e9d094;border-radius:10px;font-size:13px;font-weight:650;padding:8px 12px;margin-top:8px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #246c4d;outline-offset:2px}
+dialog{max-height:90dvh;overflow:auto}#thread .option{overflow-wrap:anywhere}

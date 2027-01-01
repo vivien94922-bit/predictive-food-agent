@@ -3,11 +3,18 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "node server.mjs",
+    "start": "node --env-file-if-exists=.env server.mjs",
     "test": "node --test tests/*.test.mjs",
+    "test:ui": "node scripts/ui-menu-test.mjs",
     "demo": "node scripts/agent-demo.mjs",
-    "browser:install": "playwright install chromium"
+    "browser:install": "playwright install chromium",
+    "start:demo": "node scripts/start-demo.mjs",
+    "test:ui:demo": "node scripts/ui-demo-test.mjs"
   },
-  "engines": {"node": ">=24"},
-  "dependencies": {"playwright": "^1.55.0"}
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "playwright": "^1.55.0"
+  }
 }

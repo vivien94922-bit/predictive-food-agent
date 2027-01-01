@@ -45,3 +45,15 @@ test("Gemini 公開菜單只保留有搜尋來源的結果",async()=>{
  })});
  assert.deepEqual(result.items,[{name:"紅茶",price:30,source:"https://example.com/menu"}]);
 });
+test("Gemini 公開菜單清理平台店號並容錯擷取 JSON 陣列",async()=>{
+ let sentPrompt="";
+ const result=await geminiPublicMenu("麥當勞 (S338 中壢環中東店)",{key:"test",request:async(_url,options)=>{
+  sentPrompt=JSON.parse(options.body).contents[0].parts[0].text;
+  return {ok:true,json:async()=>({candidates:[{content:{parts:[{text:'以下是公開參考價：\n```json\n[{"name":"大麥克","price":75}]\n```'}]},
+   groundingMetadata:{groundingChunks:[{web:{uri:"https://example.com/mcd"}}],
+    groundingSupports:[{segment:{text:"大麥克"},groundingChunkIndices:[0]}]}}]})};
+ }});
+ assert.doesNotMatch(sentPrompt,/S338/);
+ assert.match(sentPrompt,/麥當勞（中壢環中東店）/);
+ assert.deepEqual(result.items,[{name:"大麥克",price:75,source:"https://example.com/mcd"}]);
+});
