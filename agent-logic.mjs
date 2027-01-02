@@ -147,10 +147,13 @@ export function reminderDecision({now,times,closed,active,quietStart,quietEnd,ev
  return null;
 }
 
-export function mealGreeting(now,alreadyAte=false,quiet=false){
+export function mealGreeting(now){
  const hour=now.getHours();
  const greeting=hour<6?"凌晨好":hour<12?"早安":hour<18?"下午好":"晚上好";
- return "寶寶"+greeting+"，"+(alreadyAte||quiet?"今天過得好嗎？":"想找吃的再告訴我喔。");
+ return "寶寶"+greeting+"。";
+}
+export function orderProgressMessage(mode){
+ return mode==="simulation"?"寶寶，等我一下，正在模擬送出訂單。":"寶寶，等我一下，正在送出訂單。";
 }
 export function mealPrompt(index,{suggestion=null,rainAtHome=false}={}){
  const meal=["早餐","午餐","晚餐","宵夜","點心"][index]||"用餐";

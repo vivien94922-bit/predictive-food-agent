@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mealGreeting,mealPrompt,isSocialGreeting,singleSentence} from "../agent-logic.mjs";
+import {mealGreeting,mealPrompt,isSocialGreeting,singleSentence,orderProgressMessage} from "../agent-logic.mjs";
 import {chatGemini} from "../src/gemini.mjs";
 
 test("單純問候不誤判為餐點需求",()=>{
  for(const text of ["你好","下午好！","嗨","hello"])assert.equal(isSocialGreeting(text),true);
  for(const text of ["你好，我想喝紅茶","下午好，幫我找午餐","我想吃點心"])assert.equal(isSocialGreeting(text),false);
- assert.equal(mealGreeting(new Date(2026,0,1,15)),"寶寶下午好，想找吃的再告訴我喔。");
+ assert.equal(mealGreeting(new Date(2026,0,1,15)),"寶寶下午好。");
+});
+
+test("訂單進度使用當下動作並區分模擬送出",()=>{
+ assert.equal(orderProgressMessage("live"),"寶寶，等我一下，正在送出訂單。");
+ assert.equal(orderProgressMessage("simulation"),"寶寶，等我一下，正在模擬送出訂單。");
 });
 
 test("餐時提醒只提出一個符合資料的問題",()=>{

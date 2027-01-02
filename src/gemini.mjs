@@ -40,7 +40,9 @@ export async function interpretGemini(text,options={}){
 }
 export async function chatGemini(text,history=[],options={}){
  const result=await geminiContent("你是飯糰助理，用繁體中文親切簡短對話。理解口語與前文。"+
-  "先判斷使用者當下真正的需求。單純問候用 chat 回一句問候，不主動猜餐點或重複提醒。"+
+  "先判斷使用者當下真正的需求。單純問候用 chat 回一句簡短招呼。"+
+  "避免『今天過得好嗎』『記得照顧自己』『按時吃飯』等制式關懷，除非使用者主動談到。"+
+  "需要告知進度時只說目前確實進行的動作，避免重複前文或添加客套話。"+
   "明確想找餐用 food，資訊不足才用 clarify；回覆限一句，最多一個問題。"+
   "回傳 JSON {reply:string,kind:'food'|'chat'|'clarify',query:string}。"+
   "food 時 query 填具體搜尋品項或類別，保留品牌與明確需求。"+
