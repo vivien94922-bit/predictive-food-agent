@@ -5,7 +5,7 @@ import {orderSteps,orderStatusProgress,orderIconPaths} from "./src/order-progres
 import {nutritionReferences,nutritionSource} from "./src/nutrition.mjs";
 import {readChatHistory,writeChatHistory} from "./src/chat-history.mjs";
 import {createSyncClient} from "./src/sync-client.mjs";
-import {mapsSearchUrl,shopMatchStrength} from "./agent-logic.mjs";
+import {mapsSearchUrl,shopMatchStrength,foodpandaSearchUrl} from "./agent-logic.mjs";
 import {createMuseChatFlow} from "./muse-chat.mjs";
 import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,greetingChoices,validateSettings,mealTimeOptions,foodChoiceOptions,simulationMenuOptions,formatDeliveryAddress} from "./agent-logic.mjs";
 import {menuSearchSuggestions} from "./agent-logic.mjs";
@@ -47,7 +47,7 @@ let liveShops=[],liveMenu=[],liveSuggestionRequest=0,foodFilter={};
 const watching=new Set();
 const aiHistory=[];
 const connection=document.createElement("details");connection.className="connection-status";
-const connectionLabel=document.createElement("summary");connectionLabel.textContent="連線狀態";connection.append(connectionLabel);document.querySelector("#compose").after(connection);
+const connectionLabel=document.createElement("summary");connectionLabel.textContent="連線狀態";connection.append(connectionLabel);document.querySelector("#workspace-tools").append(connection);
 const aiStatus=document.createElement("small");aiStatus.setAttribute("role","status");aiStatus.textContent="Gemini 待連線";connection.append(aiStatus);
 const aiRetry=document.createElement("button");aiRetry.type="button";aiRetry.textContent="重試 Gemini 連線";connection.append(aiRetry);
 async function refreshAiStatus(){
@@ -100,7 +100,7 @@ if(!demoMode&&!new URLSearchParams(location.search).has("quote")){
  const reveal=button("顯示同步碼",()=>{output.value=sync.state.code;output.hidden=false;output.select();},panel);
  const load=button("載入伺服器版本",()=>run(async()=>{if(!confirm("確定以伺服器版本取代本機同步資料？"))return;await sync.connect(sync.state.code);location.reload();}),panel);
  const disconnect=button("停止同步",()=>{sync.disconnect();output.value="";output.hidden=true;update();},panel);
- thread.before(panel);panel.addEventListener("toggle",update);setInterval(()=>{if(panel.open)update();},3000);
+ document.querySelector("#workspace-tools").append(panel);panel.addEventListener("toggle",update);setInterval(()=>{if(panel.open)update();},3000);
  window.addEventListener("online",()=>sync.push());setInterval(()=>sync.push(),30000);update();
 }
 if(!new URLSearchParams(location.search).has("quote")){
@@ -111,8 +111,26 @@ if(!new URLSearchParams(location.search).has("quote")){
  const clear=document.createElement("button");clear.type="button";clear.textContent="清除聊天紀錄";
  clear.onclick=()=>{if(!window.confirm("確定清除此瀏覽器的聊天紀錄？"))return;
   conversationLog.length=0;aiHistory.length=0;writeChatHistory(localStorage,chatKey,[]);sync.markDirty();thread.replaceChildren();historyControls.open=false;};
- historyControls.append(clear);thread.before(historyControls);
+ historyControls.append(clear);document.querySelector("#workspace-tools").prepend(historyControls);
 }
+const toolsMenu=document.querySelector("#workspace-tools-menu");
+const compactWorkspace=window.matchMedia("(max-width: 900px)");
+toolsMenu.open=!compactWorkspace.matches;
+compactWorkspace.addEventListener("change",()=>{toolsMenu.open=!compactWorkspace.matches;});
+document.addEventListener("click",event=>{
+ if(compactWorkspace.matches&&toolsMenu.open&&!toolsMenu.contains(event.target))toolsMenu.open=false;
+});
+for(const nav of document.querySelectorAll("[data-nav]"))nav.addEventListener("click",()=>{
+ const view=nav.dataset.nav;
+ if(view==="settings"){settings();return;}
+ for(const b of document.querySelectorAll("[data-nav]"))b.removeAttribute("aria-current");
+ nav.setAttribute("aria-current","page");
+ if(view==="nearby"){const picker=document.querySelector("#food-picker");picker.open=true;picker.querySelector("summary").focus();}
+ else{thread.scrollTop=thread.scrollHeight;document.querySelector("#input").focus();}
+});
+for(const prompt of document.querySelectorAll("[data-prompt]"))prompt.addEventListener("click",()=>{
+ document.querySelector('[data-nav="chat"]').click();send(prompt.dataset.prompt);
+});
 function button(label,fn,parent=quick){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;parent.append(b);return b;}
 function choices(items){quick.replaceChildren();for(const [label,fn] of items)button(label,fn);}
 function externalLink(label,url,parent){
@@ -132,6 +150,12 @@ function localArea(){
 function showMapsSearch(query){
  const line=document.createElement("div");line.className="shop-links";
  externalLink("在 Google 地圖搜尋「"+query+"」",mapsSearchUrl(query,localArea()),line);thread.append(line);
+}
+function showFoodpandaSearchLink(query){
+ if(!coords||!query)return;
+ const line=document.createElement("div");line.className="shop-links platform-search-link";
+ externalLink("在 Foodpanda 搜尋「"+query+"」",foodpandaSearchUrl(query,coords),line);
+ thread.append(line);
 }
 let placeSearchVersion=0;
 async function showGooglePlaces(query,version,showNotice=false){
@@ -421,7 +445,7 @@ async function search(text,aiQuery){
   }catch{/* The configured Muse source can still be used. */}
  }
  // 預設使用已設定的 Muse Uber Eats，明確指定 Foodpanda 則保留舊搜尋。
- if(!generalShops.length&&!demoMode&&!/foodpanda|熊貓/i.test(text)&&await museChat.enabled()){
+ if(!generalShops.length&&!demoMode&&(!intent.query||/uber\s*eats/i.test(text))&&!/foodpanda|熊貓/i.test(text)&&await museChat.enabled()){
   if(!currentAddress){say("請先確認本次配送地址，再告訴我想吃什麼。");manual();return;}
   selected=null;lastShops=[];
   const query=general?"推薦符合預算的營業餐點":
@@ -437,16 +461,29 @@ async function search(text,aiQuery){
  try{
  const menuQuery=general?"":(/口渴|好渴|很渴|有點渴|超渴|渴了|嘴巴好乾|喉嚨好乾/.test(text)?"飲料":text.replace(/我要吃|我想吃|想吃|想喝|幫我訂|幫我找|我要|想找|搜尋|推薦|預算\s*\d+\s*元?/g," ").replace(/[，。！？,]/g," ").trim()).replace(/麥當勞|摩斯漢堡|星巴克/g," $& ");
  const menu=general?"fallback":await searchMenu(menuQuery,general,resolvedText);
- if(menu==="shown"){if(intent.query)showGooglePlaces(intent.query,placeVersion);return;}
-  const data=generalData||await loadShops(coords);
+ if(menu==="shown"){if(intent.query){showFoodpandaSearchLink(intent.query);showGooglePlaces(intent.query,placeVersion);}return;}
+  let platformShops=null;
+  if(!general&&intent.query){
+   showFoodpandaSearchLink([intent.brand,intent.query].filter(Boolean).join(" "));
+   try{
+    const params=new URLSearchParams({...coords,query:[intent.brand,intent.query].filter(Boolean).join(" ")});
+    const response=await fetch("/api/shops/search?"+params,{signal:AbortSignal.timeout(12000)});
+    const result=response.ok?await response.json():null;
+    if(result?.status==="connected")platformShops=Array.isArray(result.shops)?result.shops:[];
+   }catch{/* Keep the platform link and local fallback available. */}
+  }
+  const data=generalData||(platformShops!==null?{shops:platformShops}:await loadShops(coords));
   if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");
-  lastShops=general?generalShops:rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,{...prefs,contextTerms:[]});
+  lastShops=general?generalShops:platformShops!==null
+   ?rankNearby(platformShops,{brand:intent.brand},intent.budget||prefs.budget,prefs.records,{...prefs,contextTerms:[]})
+   :rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,{...prefs,contextTerms:[]});
   if(!lastShops.length){
    const query=intent.query||intent.category||intent.brand||"餐廳";
    say("附近尚未找到符合「"+query+"」的營業店家資料。可以到地圖查看其他店家。");
    if(!general){showMapsSearch(query);if(intent.query){showGooglePlaces(intent.query,placeVersion,true);showOsmPlaces(intent.query,placeVersion);}}return;
   }
-  say((general?"依距離、評價與已知偏好推薦前三名。": "附近較符合需求的店家如下。")+"品項、成分與完整價格仍需確認。");
+  say((general?"依距離、評價與已知偏好推薦前三名。":platformShops!==null
+   ?"以下為 Foodpanda 關鍵字搜尋結果。":"Foodpanda 搜尋暫時無法使用，以下為店名或類別可能符合的店家。")+"品項、成分與完整價格仍需確認。");
   const recent=prefs.records.find(r=>r.feedback);if(recent?.feedback.detail?.includes("甜"))say("上次回饋提到甜度，本次可優先選無糖或低糖。");
   lastShops.forEach((s,i)=>{
    const el=document.createElement("article");el.className="option";const title=document.createElement("strong");title.textContent=["① ","② ","③ "][i]+s.name;el.append(title);

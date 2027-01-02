@@ -18,7 +18,7 @@ try{
  };
  const a=await open(175);
  await a.locator("#input").fill("你好");await a.locator("#compose button[type=submit]").click();
- const panel=a.locator("details").filter({has:a.locator("summary",{hasText:"跨瀏覽器同步"})});
+ const panel=a.locator("#workspace-tools details").filter({has:a.locator("summary",{hasText:"跨瀏覽器同步"})});
  await panel.locator("summary").click();await panel.getByRole("button",{name:"建立同步碼"}).click();
  await panel.getByRole("button",{name:"顯示同步碼"}).click();
  const code=await a.getByLabel("私人同步碼").inputValue();if(!/^[a-f0-9]{64}$/.test(code))throw Error("同步碼格式錯誤");

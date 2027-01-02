@@ -6,11 +6,11 @@ import {formatManualAddress,normalizeAddressResults} from "./src/address.mjs";
 import {interpretGemini,geminiContent,chatGemini,estimateGemini,checkGemini} from "./src/gemini.mjs";
 import {createOrderService} from "./order-service.mjs";
 import {createMuseQuoteClient,isLocalQuoteRequest} from "./muse-quote-client.mjs";
-import {collectProviders} from "./providers.mjs";
+import {collectProviders,normalizePartnerShops} from "./providers.mjs";
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
-import {fetchNearbyShops} from "./foodpanda.mts";
+import {fetchNearbyShops,fetchFoodpandaSearch} from "./foodpanda.mts";
 import {parseRequest} from "./request.mjs";
 import {deploymentAccess,listenHost} from "./src/deployment-access.mjs";
 import {createCwaWeather} from "./src/cwa-weather.mjs";
@@ -42,6 +42,7 @@ export async function interpret(text, key=process.env.OPENAI_API_KEY) {
   }catch{return {...fallback,model:"local"};}
 }
 const files=new Map([["/","index.html"],["/styles.css","styles.css"],["/chat.js","chat.js"],["/request.mjs","request.mjs"],["/agent.mjs","agent.mjs"],["/agent-logic.mjs","agent-logic.mjs"]]);
+files.set("/workspace.css","workspace.css");
 files.set("/privacy.html","privacy.html");
 files.set("/src/handoff.mjs","src/handoff.mjs");
 files.set("/src/alarm.mjs","src/alarm.mjs");
@@ -54,7 +55,7 @@ files.set("/src/sync-client.mjs","src/sync-client.mjs");
 files.set("/src/fda-nutrition.json","src/fda-nutrition.json");
 files.set("/muse-quote-ui.mjs","muse-quote-ui.mjs");
 files.set("/muse-chat.mjs","muse-chat.mjs");
-export function createApp({demoMode=false,demoClock=Date.now,nearby=fetchNearbyShops,interpretRequest=interpret,menuSearch=searchMenus,orders=createOrderService(),museQuotes=createMuseQuoteClient(),museSearch=createMuseQuoteClient({kind:"search"}),museCart=createMuseQuoteClient({kind:"cart"})}={}) {
+export function createApp({demoMode=false,demoClock=Date.now,nearby=fetchNearbyShops,foodpandaSearch=fetchFoodpandaSearch,interpretRequest=interpret,menuSearch=searchMenus,orders=createOrderService(),museQuotes=createMuseQuoteClient(),museSearch=createMuseQuoteClient({kind:"search"}),museCart=createMuseQuoteClient({kind:"cart"})}={}) {
  const cwaWeather=createCwaWeather();
  const osmPlaces=createOsmPlaces();
  const googlePlaces=createGooglePlaces();
@@ -264,6 +265,18 @@ export function createApp({demoMode=false,demoClock=Date.now,nearby=fetchNearbyS
           const result=url.pathname==="/api/quotes"?await orders.quote(data):await orders.submit(data.quoteId,data.confirmed===true);
           return send(200,result);
         }catch(e){return send(400,{error:e.message});}
+      }
+      if(req.method==="GET"&&url.pathname==="/api/shops/search"){
+        const lat=Number(url.searchParams.get("lat")),lon=Number(url.searchParams.get("lon"));
+        const query=url.searchParams.get("query")?.trim()||"";
+        if(!url.searchParams.get("lat")?.trim()||!url.searchParams.get("lon")?.trim()||
+          !validCoordinates(lat,lon)||!query||query.length>100)return send(400,{error:"搜尋條件格式錯誤"});
+        if(demoMode)return send(200,{status:"unavailable",shops:[]});
+        try{
+          const result=await foodpandaSearch(lat,lon,query);
+          return send(200,{status:"connected",query,shops:normalizePartnerShops(result,"foodpanda")
+            .map(s=>({...s,dataSource:"real",dataSourceLabel:"Foodpanda 搜尋結果"})),fetchedAt:result.fetchedAt});
+        }catch{return send(200,{status:"unavailable",query,shops:[]});}
       }
       if(req.method==="GET"&&url.pathname==="/api/shops"){
         const lat=Number(url.searchParams.get("lat")),lon=Number(url.searchParams.get("lon"));
