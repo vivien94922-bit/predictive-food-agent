@@ -9,12 +9,14 @@
     "demo": "node scripts/agent-demo.mjs",
     "browser:install": "playwright install chromium",
     "start:demo": "node scripts/start-demo.mjs",
-    "test:ui:demo": "node scripts/ui-demo-test.mjs"
+    "test:ui:demo": "node scripts/ui-demo-test.mjs",
+    "test:ui:sync": "node scripts/ui-sync-test.mjs"
   },
   "engines": {
     "node": ">=24"
   },
   "dependencies": {
+    "pg": "^8.23.1",
     "playwright": "^1.55.0"
   }
 }

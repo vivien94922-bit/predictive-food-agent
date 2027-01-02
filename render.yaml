@@ -15,3 +15,5 @@ services:
         sync: false
       - key: ENABLE_ORDER_SIMULATION
         value: "0"
+      - key: ENABLE_EXTERNAL_AI
+        value: "0"

@@ -1,0 +1,14 @@
+{
+  "source": "https://data.gov.tw/dataset/8543",
+  "license": "政府資料開放授權條款第1版",
+  "basis": "每100克",
+  "foods": [
+    {"id":"A0550601","name":"白飯","aliases":["白飯"],"kcal":183,"protein":3.1,"fat":0.3,"carbs":41.0},
+    {"id":"H1150201","name":"豆漿(無糖)","aliases":["無糖豆漿","豆漿(無糖)"],"kcal":35,"protein":3.6,"fat":1.9,"carbs":0.7},
+    {"id":"K0112101","name":"茶葉蛋(市售)","aliases":["茶葉蛋"],"kcal":147,"protein":13.5,"fat":8.7,"carbs":3.5},
+    {"id":"E5800101","name":"花椰菜","aliases":["花椰菜"],"kcal":23,"protein":1.8,"fat":0.1,"carbs":4.5},
+    {"id":"D3200501","name":"富士蘋果(帶皮)","aliases":["富士蘋果","蘋果"],"kcal":45,"protein":0.2,"fat":0.1,"carbs":11.9},
+    {"id":"J0402401","name":"大西洋鮭魚(台灣養殖)","aliases":["鮭魚"],"kcal":155,"protein":23.6,"fat":6.0,"carbs":0},
+    {"id":"K0100101","name":"雞蛋(白殼)","aliases":["雞蛋"],"kcal":139,"protein":12.9,"fat":9.2,"carbs":1.3}
+  ]
+}
