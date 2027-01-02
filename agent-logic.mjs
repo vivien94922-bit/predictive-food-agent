@@ -1,3 +1,6 @@
+export function isGeneralRecommendation(text){
+ return /^(推薦|推薦一下|推薦前三名|幫我推薦|幫我推薦一下|找餐點|想吃什麼|想吃甚麼|吃什麼|吃甚麼|幫我找附近餐點|今天吃什麼|想吃飯|晚餐|午餐|正常用餐時間|肚子餓了|我肚子餓了|我餓了|幫我訂餐|要幫我訂餐|幫我找餐|要|好啊)[？?。！!\s]*$/.test(text.trim());
+}
 export function intentOf(text){
  const budget=text.match(/(?:預算|不超過|上限)\s*(\d{2,4})/)||text.match(/(\d{2,4})\s*元/);
  const categories=[
@@ -19,17 +22,58 @@ export function intentOf(text){
  return result;
 }
 const categoryTerms={"甜點":["甜點","甜品","蛋糕","烘焙","冰品","冰淇淋","dessert","bakery"],"咖哩":["咖哩","咖喱","印度料理","日式咖哩","curry"],"飲料":["飲料","茶","咖啡","甜品","果汁","手搖"],"早餐":["早餐","早午餐","漢堡","三明治"],"火鍋":["火鍋","鍋物"],"麵":["麵","中式","日式","拉麵"],"飯":["飯","便當","中式","日式"]};
+export function mealRecommendationContext(now,times=["08:30","12:00","18:00","22:00","15:00"],rain=false){
+ const labels=["早餐","午餐","晚餐","宵夜","點心"];
+ const terms=[["早餐","早午餐","吐司","三明治","飯糰"],["飯","便當","麵","咖哩","中式","日式"],
+  ["飯","便當","麵","咖哩","火鍋","中式","日式"],["小吃","麵","鹽酥雞","滷味","宵夜"],
+  ["甜點","飲料","咖啡","小吃","烘焙"]];
+ const minute=now.getHours()*60+now.getMinutes();
+ const slots=times.map((t,index)=>{const [h,m]=String(t).split(":").map(Number);return {index,minute:h*60+m};})
+  .filter(s=>Number.isFinite(s.minute)).sort((a,b)=>a.minute-b.minute);
+ const slot=slots.filter(s=>s.minute<=minute).at(-1)||slots[0]||{index:0};
+ return {meal:labels[slot.index]||"",terms:[...(terms[slot.index]||[]),...(rain?["湯","火鍋","麵"]:[])]};
+}
+
+// Only suggest names returned by a currently available shop or its menu source.
+export function liveFoodSuggestions(shops,items=[],preferences={}){
+ const ranked=rankNearby(shops,{category:"",brand:""},preferences.budget||200,preferences.records||[],preferences);
+ const suggestions=[];
+ for(const shop of ranked){
+  const menu=items.filter(i=>i&&i.available===true&&i.shopCode===shop.code&&i.channel===shop.channel&&
+   typeof i.name==="string"&&i.name.trim()&&Number.isFinite(i.price)&&i.price>0&&i.price<=(preferences.budget||200));
+  if(menu.length){
+   for(const item of menu.slice(0,3))suggestions.push({label:item.name,shop:shop.name,price:item.price,kind:"menu"});
+  }else{
+   for(const cuisine of (shop.cuisines||[]).filter(c=>typeof c==="string"&&c.trim()).slice(0,2))
+    suggestions.push({label:cuisine,shop:shop.name,kind:"cuisine"});
+  }
+ }
+ return suggestions.slice(0,9);
+}
+
+export function describeWeather(current){
+ if(!current||!Number.isFinite(current.temperature_2m)||!Number.isFinite(current.weather_code))return "天氣暫時無法取得";
+ const code=current.weather_code;
+ const label=code===0?"晴":code<=3?"多雲":code===45||code===48?"霧":
+  [71,73,75,77,85,86].includes(code)?"降雪":code>=95?"雷雨":code>=51?"下雨":"天氣不明";
+ return label+" "+current.temperature_2m+"°C";
+}
 export function rankNearby(shops,intent,budget=200,records=[],preferences={}){
  const terms=intent.query?[intent.query]:(categoryTerms[intent.category]||[]);
  const excluded=[...(preferences.hard||[]),...(preferences.disliked||[])].filter(Boolean);
  const liked=(preferences.liked||[]).filter(Boolean);
- return shops.filter(s=>s.isDeliveryAvailable&&!s.isTemporaryClosed)
+ const eligible=shops.filter(s=>s.isDeliveryAvailable&&!s.isTemporaryClosed)
  .filter(s=>!intent.brand||s.name.includes(intent.brand))
  .filter(s=>!excluded.some(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)))
  .filter(s=>!terms.length||terms.some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase())))
  .filter(s=>s.minOrderAmount==null||s.minOrderAmount+(s.deliveryFee||0)<=budget)
- .map(s=>({shop:s,score:liked.filter(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*2+(s.rating??0)*2-(s.distanceKm??10)*1.5-(s.deliveryFee??30)/25-2*feedbackPenalty(preferences.demoPenalties,[s.name,...(s.cuisines||[])]) + records.filter(r=>r.shop===s.name&&r.feedback).reduce((n,r)=>n+(r.feedback.rating<=2?-3:1),0)}))
- .sort((a,b)=>b.score-a.score).slice(0,3).map(x=>x.shop);
+ .map(s=>({shop:s,score:-(preferences.disliked||[]).filter(t=>t&&[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*3+liked.filter(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*2+(s.rating??0)*2-(s.distanceKm??10)*1.5-(s.deliveryFee??30)/25-2*feedbackPenalty(preferences.demoPenalties,[s.name,...(s.cuisines||[])]) + (preferences.shopPreferences?0:records.filter(r=>r.shop===s.name&&r.feedback).reduce((n,r)=>n+(r.feedback.rating<=2?-3:1),0))}));
+ const matchesContext=s=>(preferences.contextTerms||[]).some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase()));
+ return eligible
+ .map(entry=>({...entry,score:entry.score+shopPreferenceScore(preferences.shopPreferences,entry.shop.name,entry.shop.channel)}))
+ .sort((a,b)=>(preferences.shopPreferences?compareShopPreference(a.shop,b.shop,preferences.shopPreferences):0)||
+  (preferences.contextTerms?.length?Number(matchesContext(b.shop))-Number(matchesContext(a.shop)):0)||
+  (preferences.nearestFirst?((a.shop.distanceKm??Infinity)-(b.shop.distanceKm??Infinity)||b.score-a.score):b.score-a.score)).slice(0,3).map(x=>x.shop);
 }
 export function makeRequest(draft,confirmed){
  if(!confirmed||!draft.shop||!draft.item||!draft.address||!draft.payment||!Number.isFinite(draft.total)||draft.total<=0)throw Error("請完成確認資料");
@@ -37,6 +81,59 @@ export function makeRequest(draft,confirmed){
 }
 export function learnFeedback(record,feedback){
  return {...record,feedback:{...feedback},preference:feedback.again==="否"||feedback.rating<=2?"降低此品項推薦":"保留正向偏好"};
+}
+export function mealFeedback(rating,detail=""){
+ const value=Number(rating);
+ if(!Number.isInteger(value)||value<1||value>5)throw Error("請選擇 1–5 顆星。");
+ if(typeof detail!=="string"||detail.trim().length>500)throw Error("改善建議請限制在 500 字內。");
+ return {rating:value,detail:detail.trim()};
+}
+export function isDeliveredStatus(status){
+ const text=String(status||"");
+ return !/未|尚未|取消|失敗|not\s+delivered|cancel|fail/i.test(text)&&/已送達|^送達$|\bdelivered\b/i.test(text);
+}
+export function updateDemoPenalties(penalties,record,previousRating,rating){
+ const next={...(penalties||{})};
+ const before=Number.isInteger(previousRating)&&previousRating<=2;
+ const after=rating<=2;
+ if(before===after)return next;
+ for(const key of new Set([record.shop,record.item,record.category].filter(Boolean))){
+  const count=Math.max(0,(next[key]||0)+(after?1:-1));
+  if(count)next[key]=count;else delete next[key];
+ }
+ return next;
+}
+export function shopPreferenceKey(name,channel=""){
+ return JSON.stringify([String(channel||"").trim(),String(name||"").trim()]);
+}
+export function updateShopPreference(weights,record,previousRating,rating){
+ const next={...(weights||{})};
+ if(!record?.shop)return next;
+ const key=shopPreferenceKey(record.shop,record.channel);
+ const current=next[key]||{count:0,sum:0};
+ const valid=n=>Number.isInteger(n)&&n>=1&&n<=5;
+ let count=current.count,sum=current.sum;
+ if(valid(previousRating)&&count>0){count--;sum-=previousRating;}
+ if(valid(rating)){count++;sum+=rating;}
+ if(count>0)next[key]={count,sum};else delete next[key];
+ return next;
+}
+export function shopPreferenceScore(weights,name,channel){
+ const keys=new Set([shopPreferenceKey(name,channel),shopPreferenceKey(name,"")]);
+ let count=0,sum=0;
+ for(const key of keys){const entry=weights?.[key];if(entry&&entry.count>0){count+=entry.count;sum+=entry.sum;}}
+ return count?2*(sum-3*count)/(count+2):0;
+}
+export function compareShopPreference(a,b,weights){
+ const score=s=>shopPreferenceScore(weights,s.name,s.channel);
+ const distance=s=>Number.isFinite(s.distanceKm)?s.distanceKm:Infinity;
+ const delta=score(b)-score(a);
+ if(delta)return delta;
+ const x=distance(a),y=distance(b);
+ return x===y?0:x-y;
+}
+export function rebuildShopPreferences(records=[]){
+ return records.reduce((weights,r)=>r.feedback?updateShopPreference(weights,r,undefined,r.feedback.rating):weights,{});
 }
 
 
@@ -108,10 +205,27 @@ export function reminderDecision({now,times,closed,active,quietStart,quietEnd,ev
  return null;
 }
 
-export function mealGreeting(now,alreadyAte=false,quiet=false){
+export function mealGreeting(now){
  const hour=now.getHours();
  const greeting=hour<6?"凌晨好":hour<12?"早安":hour<18?"下午好":"晚上好";
- return "寶寶"+greeting+"，"+(alreadyAte||quiet?"今天過得好嗎？":"想吃些甚麼嗎？");
+ return "寶寶"+greeting+"。";
+}
+export function orderProgressMessage(mode){
+ return mode==="simulation"?"寶寶，等我一下，正在模擬送出訂單。":"寶寶，等我一下，正在送出訂單。";
+}
+export function mealPrompt(index,{suggestion=null,rainAtHome=false}={}){
+ const meal=["早餐","午餐","晚餐","宵夜","點心"][index]||"用餐";
+ if(suggestion?.shop&&suggestion?.label){
+  return "寶寶，"+(rainAtHome?"外面下雨了，":"")+"要看看附近「"+suggestion.shop+"」的「"+suggestion.label+"」嗎？";
+ }
+ return "寶寶，"+(rainAtHome?"外面下雨了，":"")+meal+"時間到了，要幫你找附近營業中的餐點嗎？";
+}
+export function isSocialGreeting(text){
+ return /^(?:你好|您好|嗨|哈囉|哈啰|早安|午安|晚安|早上好|下午好|晚上好|hello|hi)[，,。！!？?\s]*$/i.test(text.trim());
+}
+export function singleSentence(text){
+ const clean=String(text||"").trim().replace(/\s+/g," ");
+ return clean.match(/^.*?[。！？!?]/)?.[0]||clean;
 }
 export function greetingChoices(){
  return [{label:"要",action:"recommend"},{label:"不要",action:"decline"}];

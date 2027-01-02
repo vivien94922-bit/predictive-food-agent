@@ -1,3 +1,5 @@
+import {singleSentence} from "../agent-logic.mjs";
+
 export function geminiModel(){return process.env.GEMINI_MODEL?.trim()||"gemini-3.5-flash-lite";}
 
 export async function geminiContent(prompt,{key=process.env.GEMINI_API_KEY,request=fetch,grounded=false}={}){
@@ -38,14 +40,20 @@ export async function interpretGemini(text,options={}){
 }
 export async function chatGemini(text,history=[],options={}){
  const result=await geminiContent("你是飯糰助理，用繁體中文親切簡短對話。理解口語與前文。"+
+  "先判斷使用者當下真正的需求。單純問候用 chat 回一句簡短招呼。"+
+  "避免『今天過得好嗎』『記得照顧自己』『按時吃飯』等制式關懷，除非使用者主動談到。"+
+  "需要告知進度時只說目前確實進行的動作，避免重複前文或添加客套話。"+
+  "明確想找餐用 food，資訊不足才用 clarify；回覆限一句，最多一個問題。"+
   "回傳 JSON {reply:string,kind:'food'|'chat'|'clarify',query:string}。"+
   "food 時 query 填具體搜尋品項或類別，保留品牌與明確需求。"+
+  "使用者只想要一般附近推薦時，kind 為 food 且 query 為空字串。"+
+  "聊天與搜尋需求不明確時使用 clarify，提出簡短問題。"+
   "不編造店家、價格或訂單結果，不自行確認下單。無法理解時詢問。\n"+
   JSON.stringify({history,text}),options);
  const obj=JSON.parse(result.text);
  if(!["food","chat","clarify"].includes(obj.kind)||typeof obj.reply!=="string"||typeof obj.query!=="string")
   throw Error("Gemini 回應格式錯誤");
- return {kind:obj.kind,reply:obj.reply.slice(0,160),query:obj.query.slice(0,80)};
+ return {kind:obj.kind,reply:singleSentence(obj.reply).slice(0,160),query:obj.query.slice(0,80)};
 }
 export async function estimateGemini(shop,item,options={}){
  const result=await geminiContent("估算台灣外送餐點的合理假設價格區間。"+

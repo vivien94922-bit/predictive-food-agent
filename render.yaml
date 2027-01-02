@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: predictive-food-agent
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24.17.0"
+      - key: APP_ACCESS_PASSWORD
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ENABLE_ORDER_SIMULATION
+        value: "0"
