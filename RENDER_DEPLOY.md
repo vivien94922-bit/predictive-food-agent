@@ -20,3 +20,7 @@
 Render 免費 Web Service 的本機檔案會在重新部署、重啟或休眠時消失。要長期保存，請建立 PostgreSQL 資料庫，將連線字串填入 Render 服務的 `DATABASE_URL` 環境變數，再重新部署。程式會自動建立 `food_agent_sync` 表。可使用 [Supabase 免費 PostgreSQL](https://supabase.com/docs/guides/database/connecting-to-postgres) 的 Session pooler 連線字串，依服務商條款及免費額度使用。免費專案可能因閒置而暫停。尚未設定資料庫時，同步僅使用伺服器本機檔案，可能隨服務重啟遺失。
 
 附近補充店家由 OpenStreetMap Nominatim 提供，僅在使用者搜尋具體品項時查詢附近範圍，並快取結果。營業時間、品項及外送需另行確認。請遵守 [Nominatim 使用政策](https://operations.osmfoundation.org/policies/nominatim/)。
+
+## Google Maps 店家搜尋
+
+如需搜尋 Google Maps 店家，請為測試原型申請 [Maps Demo Key](https://developers.google.com/maps/demo-key)，在 Render 的 Environment 設定 `GOOGLE_MAPS_DEMO_KEY` 後重新部署。金鑰只放在伺服器環境變數。個人 Google 帳戶可依資格申請，Demo Key 目前每日每項支援 API 100 次，達限後暫停。此功能僅供測試原型，正式營運需遵守 Google Maps 計費與使用條款。一般 API 金鑰可能產生費用，請勿填入此變數。服務另設每執行個體每日 80 次的應用程式限制，無法取代供應商的配額設定。
