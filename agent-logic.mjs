@@ -1,6 +1,14 @@
 export function isGeneralRecommendation(text){
  return /^(推薦|推薦一下|推薦前三名|幫我推薦|幫我推薦一下|找餐點|想吃什麼|想吃甚麼|吃什麼|吃甚麼|幫我找附近餐點|今天吃什麼|想吃飯|晚餐|午餐|正常用餐時間|肚子餓了|我肚子餓了|我餓了|幫我訂餐|要幫我訂餐|幫我找餐|要|好啊)[？?。！!\s]*$/.test(text.trim());
 }
+export function distinctShops(items,nameOf=x=>x.name,limit=3){
+ const seen=new Set();
+ return items.filter(item=>{
+  const name=String(nameOf(item)||"").trim().toLowerCase();
+  if(!name||seen.has(name))return false;
+  seen.add(name);return true;
+ }).slice(0,limit);
+}
 export function intentOf(text){
  const budget=text.match(/(?:預算|不超過|上限)\s*(\d{2,4})/)||text.match(/(\d{2,4})\s*元/);
  const categories=[
@@ -69,11 +77,12 @@ export function rankNearby(shops,intent,budget=200,records=[],preferences={}){
  .filter(s=>s.minOrderAmount==null||s.minOrderAmount+(s.deliveryFee||0)<=budget)
  .map(s=>({shop:s,score:-(preferences.disliked||[]).filter(t=>t&&[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*3+liked.filter(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*2+(s.rating??0)*2-(s.distanceKm??10)*1.5-(s.deliveryFee??30)/25-2*feedbackPenalty(preferences.demoPenalties,[s.name,...(s.cuisines||[])]) + (preferences.shopPreferences?0:records.filter(r=>r.shop===s.name&&r.feedback).reduce((n,r)=>n+(r.feedback.rating<=2?-3:1),0))}));
  const matchesContext=s=>(preferences.contextTerms||[]).some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase()));
- return eligible
+ const ranked=eligible
  .map(entry=>({...entry,score:entry.score+shopPreferenceScore(preferences.shopPreferences,entry.shop.name,entry.shop.channel)}))
  .sort((a,b)=>(preferences.shopPreferences?compareShopPreference(a.shop,b.shop,preferences.shopPreferences):0)||
   (preferences.contextTerms?.length?Number(matchesContext(b.shop))-Number(matchesContext(a.shop)):0)||
-  (preferences.nearestFirst?((a.shop.distanceKm??Infinity)-(b.shop.distanceKm??Infinity)||b.score-a.score):b.score-a.score)).slice(0,3).map(x=>x.shop);
+  (preferences.nearestFirst?((a.shop.distanceKm??Infinity)-(b.shop.distanceKm??Infinity)||b.score-a.score):b.score-a.score)).map(x=>x.shop);
+ return distinctShops(ranked);
 }
 export function makeRequest(draft,confirmed){
  if(!confirmed||!draft.shop||!draft.item||!draft.address||!draft.payment||!Number.isFinite(draft.total)||draft.total<=0)throw Error("請完成確認資料");

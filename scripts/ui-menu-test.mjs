@@ -16,9 +16,19 @@ try{
  await context.route("**/*",async route=>{
   const url=new URL(route.request().url());
   if(url.hostname!=="127.0.0.1")return route.abort();
-  if(url.pathname==="/api/shops")return route.fulfill({json:{shops:[{
-   name:"測試早餐店",code:"test",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["早餐"],distanceKm:1
-  }],sources:{foodpanda:"connected"}}});
+  if(url.pathname==="/api/shops")return route.fulfill({json:{shops:[
+   {name:"測試早餐店",code:"test",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["早餐"],distanceKm:1},
+   {name:"測試飲料店",code:"drink",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["飲料"],distanceKm:2},
+   {name:"測試焗烤店",code:"bake",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["焗烤"],distanceKm:3}
+  ],sources:{foodpanda:"connected"}}});
+  if(url.pathname==="/api/agent/plan"){
+   const text=route.request().postDataJSON()?.text||"";
+   const shop=text.includes("飲料")?["測試飲料店","drink","紅茶"]:text.includes("焗烤")?["測試焗烤店","bake","焗烤飯"]:null;
+   if(shop)return route.fulfill({json:{sourceStatus:"connected",candidates:[{
+    shop:shop[0],shopCode:shop[1],name:shop[2],channel:"foodpanda",price:50,distanceKm:2
+   }]}});
+   return route.fulfill({json:{sourceStatus:"not_configured",candidates:[]}});
+  }
   if(["/api/menu/search","/api/agent/plan"].includes(url.pathname))
    return route.fulfill({json:{status:"not_configured",items:[],sourceStatus:"not_configured",candidates:[]}});
   if(url.pathname==="/api/public-menu"){
@@ -87,6 +97,21 @@ try{
   throw Error("公開價格來源未保留");
  await breakdown.getByText("外送費為估算",{exact:false}).waitFor();
  if(await page.getByLabel(/平台顯示的品項價格/).count())throw Error("不應要求輸入價格");
+ await page.locator("dialog[open]").getByRole("button",{name:"取消"}).click();
+ const send=async text=>{
+  await page.locator("#input").fill(text);await page.locator("#compose button[type=submit]").click();
+ };
+ await send("想喝飲料");
+ await page.locator("#food-options").getByRole("button",{name:/紅茶.*測試飲料店/}).waitFor();
+ await page.locator("#food-options").getByRole("button",{name:/紅茶.*測試飲料店/}).click();
+ await page.locator("dialog[open]").getByRole("button",{name:"取消"}).click();
+ await page.locator("#food-options").getByRole("button",{name:"推薦附近三間店"}).click();
+ await page.locator("#food-options").getByRole("button",{name:/測試早餐店/}).waitFor();
+ await page.locator("#food-options").getByRole("button",{name:/測試飲料店/}).waitFor();
+ await page.locator("#food-options").getByRole("button",{name:/測試焗烤店/}).waitFor();
+ await send("我想吃焗烤");
+ await page.locator("#food-options").getByRole("button",{name:/焗烤飯.*測試焗烤店/}).waitFor();
+ if(await page.locator("#food-options").getByRole("button",{name:/測試飲料店/}).count())throw Error("限縮焗烤後不應顯示飲料店");
  const corrupt=await context.newPage();
  await corrupt.addInitScript(()=>localStorage.setItem("pfa-agent","{broken"));
  await corrupt.goto("http://127.0.0.1:"+server.address().port);

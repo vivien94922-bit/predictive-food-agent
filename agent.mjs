@@ -1,4 +1,4 @@
-import {liveFoodSuggestions,describeWeather,mealRecommendationContext} from "./agent-logic.mjs";
+import {describeWeather,mealRecommendationContext} from "./agent-logic.mjs";
 import {evaluateAlarm,classifyEvent} from "./src/alarm.mjs";
 import {recordFeedback} from "./src/learning.mjs";
 import {createMuseChatFlow} from "./muse-chat.mjs";
@@ -7,7 +7,7 @@ import {menuSearchSuggestions} from "./agent-logic.mjs";
 import {verifiedShopChoices} from "./agent-logic.mjs";
 import {platformShopLink} from "./agent-logic.mjs";
 import {publicReferenceChoices} from "./agent-logic.mjs";
-import {demoOrderCommand,feedbackPenalty,mealFeedback,updateDemoPenalties,isDeliveredStatus,updateShopPreference,rebuildShopPreferences,compareShopPreference,mealPrompt,isSocialGreeting,orderProgressMessage,isGeneralRecommendation} from "./agent-logic.mjs";
+import {demoOrderCommand,feedbackPenalty,mealFeedback,updateDemoPenalties,isDeliveredStatus,updateShopPreference,rebuildShopPreferences,compareShopPreference,mealPrompt,isSocialGreeting,orderProgressMessage,isGeneralRecommendation,distinctShops} from "./agent-logic.mjs";
 import {estimateMealCost,mealCostBreakdown} from "./agent-logic.mjs";
 function costRange(low,high){
  const format=n=>Number(n).toLocaleString("en-US",{maximumFractionDigits:2});
@@ -229,7 +229,7 @@ function settings(){
 document.querySelector("#settings").onclick=settings;
 async function search(text,aiQuery){
  let intent=intentOf(text);
- const general=/^(推薦|找餐點|想吃什麼|想吃甚麼|吃什麼|吃甚麼|幫我找附近餐點|今天吃什麼|想吃飯|晚餐|午餐|正常用餐時間|肚子餓了|我肚子餓了|我餓了|幫我訂餐|要幫我訂餐|幫我找餐|要|好啊)[？?。！!\s]*$/.test(text.trim());
+ const general=isGeneralRecommendation(text);
  if(general){intent={category:"",brand:"",budget:intent.budget};}
  let resolvedText=text;
  if(aiQuery&& !intent.category&&!intent.brand&&!intent.query){
@@ -254,8 +254,16 @@ async function search(text,aiQuery){
  if(!general&&!intent.category&&!intent.brand&&!intent.query&&/^[\p{L}\p{N}]{2,20}$/u.test(text.trim())&&!/你好|謝謝|不知道|哈{2,}/.test(text)){intent.query=text.trim();}
  if(!general&&!intent.category&&!intent.brand&&!intent.query&&text!=="幫我找附近餐點"){say("我還不確定你想吃什麼。可以說「想喝紅茶」或「找午餐便當」。");choices([["找午餐",()=>send("想吃午餐")],["找飲料",()=>send("想喝飲料")]]);return;}
  lastIntent=intent;selected=null;lastShops=[];renderFoodChoices(intent);
+ let generalData=null,generalShops=[];
+ if(general&&coords){
+  try{
+   generalData=await loadShops(coords);
+   generalShops=rankNearby(generalData.shops,{},intent.budget||prefs.budget,prefs.records,
+    {...prefs,contextTerms:mealRecommendationContext(new Date(),prefs.times,weather.includes("雨")).terms});
+  }catch{/* The configured Muse source can still be used. */}
+ }
  // 預設使用已設定的 Muse Uber Eats，明確指定 Foodpanda 則保留舊搜尋。
- if(!demoMode&&!/foodpanda|熊貓/i.test(text)&&await museChat.enabled()){
+ if(!generalShops.length&&!demoMode&&!/foodpanda|熊貓/i.test(text)&&await museChat.enabled()){
   if(!currentAddress){say("請先確認本次配送地址，再告訴我想吃什麼。");manual();return;}
   selected=null;lastShops=[];
   const query=general?"推薦符合預算的營業餐點":
@@ -270,9 +278,9 @@ async function search(text,aiQuery){
  if(!coords){say("請先完成定位，我才能查附近店家。");manual();return;}
  try{
  const menuQuery=general?"":(/口渴|好渴|很渴|有點渴|超渴|渴了|嘴巴好乾|喉嚨好乾/.test(text)?"飲料":text.replace(/我要吃|我想吃|想吃|想喝|幫我訂|幫我找|我要|想找|搜尋|推薦|預算\s*\d+\s*元?/g," ").replace(/[，。！？,]/g," ").trim()).replace(/麥當勞|摩斯漢堡|星巴克/g," $& ");
- const menu=await searchMenu(menuQuery,general,resolvedText);
+ const menu=general?"fallback":await searchMenu(menuQuery,general,resolvedText);
  if(menu==="shown")return;
-  const data=await loadShops(coords);if(!(await museChat.enabled())&&data.sources?.uberEats==="not_configured")say("Uber Eats 尚未設定授權資料來源。");else if(!(await museChat.enabled())&&data.sources?.uberEats==="unavailable")say("Uber Eats 資料暫時無法取得。");if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");lastShops=rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,{...prefs,contextTerms:general?mealRecommendationContext(new Date(),prefs.times,weather.includes("雨")).terms:[]});
+  const data=generalData||await loadShops(coords);if(!(await museChat.enabled())&&data.sources?.uberEats==="not_configured")say("Uber Eats 尚未設定授權資料來源。");else if(!(await museChat.enabled())&&data.sources?.uberEats==="unavailable")say("Uber Eats 資料暫時無法取得。");if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");lastShops=general?generalShops:rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,{...prefs,contextTerms:[]});
   if(!lastShops.length){say("附近目前沒有查到符合「"+(intent.query||intent.category||intent.brand||"需求")+"」的營業店家。可以換個品項或調整預算再試。");return;}
   say((general?"依距離、評價與已知偏好推薦前三名。": "附近較符合需求的店家如下。")+"品項、成分與完整價格仍需確認。");
   const recent=prefs.records.find(r=>r.feedback);if(recent?.feedback.detail?.includes("甜"))say("上次回饋提到甜度，本次可優先選無糖或低糖。");
@@ -290,6 +298,7 @@ async function postOrder(path,body){
 }
 async function draft(){
  if(!selected)return;
+ renderFoodChoices({});
  const shop={...selected};
  const loading=document.createElement("dialog"),message=document.createElement("p");
  message.textContent="正在載入 "+shop.name+" 的餐點…";
@@ -669,7 +678,7 @@ function handleDemoMessage(text){
  }
  return false;
 }
-async function send(text){say(text,true);if(handleDemoMessage(text))return;if(/行事曆|住家/.test(text))return contextSettings();if(/設定/.test(text))return settings();if(/訂單|請求紀錄/.test(text))return history();if(/回饋|評價/.test(text))return feedback();if(/已用餐|已經用餐|吃過|已吃/.test(text)){prefs.closed[mealKey()]=true;delete prefs.pending;save();choices([]);say("已記錄這餐用過餐，這餐不再提醒。");return;}
+async function send(text){say(text,true);if(handleDemoMessage(text))return;if(isGeneralRecommendation(text))return search("推薦");if(/行事曆|住家/.test(text))return contextSettings();if(/設定/.test(text))return settings();if(/訂單|請求紀錄/.test(text))return history();if(/回饋|評價/.test(text))return feedback();if(/已用餐|已經用餐|吃過|已吃/.test(text)){prefs.closed[mealKey()]=true;delete prefs.pending;save();choices([]);say("已記錄這餐用過餐，這餐不再提醒。");return;}
  if(/不要了|拒絕/.test(text)){say("好的，先不找餐。未確認用餐前仍會依設定提醒。");return;}
  if(/確認|下單/.test(text)&&selected)return draft();
  if(isSocialGreeting(text)){say(mealGreeting(new Date()));return;}
@@ -826,10 +835,11 @@ async function searchMenu(query,popular,text){
    {name:b.shop,channel:b.channel,distanceKm:b.distanceKm},prefs.shopPreferences)||
    feedbackPenalty(prefs.demoPenalties,[a.shop,a.name,...(a.tags||[])])-feedbackPenalty(prefs.demoPenalties,[b.shop,b.name,...(b.tags||[])])+
    ((prefs.learningProfile?.weights?.[b.name]||0)-(prefs.learningProfile?.weights?.[a.name]||0)));
-  renderMenuChoices(data.items);
+  const shown=popular?data.items:distinctShops(data.items,i=>i.shop);
+  renderMenuChoices(shown);
   say(demoMode?"以下是展示用餐點，依距離與飲食偏好排序，並非真實熱門排行。":popular?"依有來源的統計資料列出品項；測試資料不代表真實銷量。":"找到以下品項，參考距離與飲食偏好。");
-  lastShops=data.items.map(i=>({name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name}));
-  data.items.forEach((i,index)=>{
+  lastShops=shown.map(i=>({name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name}));
+  shown.forEach((i,index)=>{
    const card=document.createElement("article");card.className="option";
    const name=document.createElement("strong");name.textContent=(index+1)+". "+i.name;card.append(name);
    const detail=document.createElement("p");detail.textContent=[i.shop,i.channel,i.dataSourceLabel||"來源未標示","NT$ "+i.price,
@@ -848,27 +858,30 @@ function renderFoodChoices(intent={}){
  const root=document.querySelector("#food-options");root.replaceChildren();
  const hint=document.querySelector("#food-hint");
  const contextTerms=mealRecommendationContext(new Date(),prefs.times,weather.includes("雨")).terms;
- const suggestions=liveFoodSuggestions(liveShops,liveMenu,{...prefs,contextTerms});
- const terms=[intent.query,intent.category,intent.brand].filter(Boolean);
- const matching=terms.length?suggestions.filter(s=>terms.some(t=>[s.label,s.shop].join(" ").includes(t))):suggestions;
+ const matching=rankNearby(liveShops,intent,intent.budget||prefs.budget,prefs.records,
+  {...prefs,contextTerms:intent.query||intent.category||intent.brand?[]:contextTerms});
  hint.textContent=!coords?"請先允許定位或輸入地址。":matching.length?
-  "依附近營業店家資料推薦。料理類別不代表特定品項仍有供應。":"目前沒有符合條件的即時資料，可直接輸入需求重試。";
- for(const option of matching){
-  const b=document.createElement("button");b.type="button";
-  b.textContent=option.label+(option.kind==="menu"?" · NT$ "+option.price:" · 料理類別")+" · "+option.shop;
-  b.onclick=()=>send("想吃"+option.label);root.append(b);
+  "依附近營業店家資料推薦，最多顯示三間。餐點供應請進店家確認。":"目前沒有符合條件的店家，可重新推薦或輸入需求。";
+ button("推薦附近三間店",()=>send("推薦"),root);
+ for(const shop of matching){
+  button(shop.name+" · "+(shop.distanceKm==null?"距離未知":shop.distanceKm+" km"),()=>{
+   if(prefs.hard.length&&!window.confirm("請先確認店家餐點不含你的禁忌與過敏原。已確認？"))return;
+   selected=shop;renderFoodChoices({});say("選擇了 "+shop.name+"，正在載入餐點。");draft();
+  },root);
  }
 }
+document.querySelector("#food-picker summary").textContent="附近店家推薦";
 renderFoodChoices();
 
 function renderMenuChoices(items){
  const root=document.querySelector("#food-options");root.replaceChildren();
- document.querySelector("#food-hint").textContent="符合目前需求的品項，可直接點選進入確認。";
- items.slice(0,20).forEach(i=>{
+ document.querySelector("#food-hint").textContent="符合目前需求的店家，最多顯示三間。";
+ button("推薦附近三間店",()=>send("推薦"),root);
+ distinctShops(items,i=>i.shop).forEach(i=>{
   const b=document.createElement("button");b.type="button";b.textContent=i.name+" · "+i.shop+" · "+i.channel;
   b.onclick=()=>{
    if(prefs.hard.length&&!window.confirm("請先確認品項不含你的禁忌與過敏原。已確認？"))return;
-  selected={name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name,itemPrice:i.price};draft();
+   selected={name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name,itemPrice:i.price};renderFoodChoices({});draft();
   };root.append(b);
  });
 }
