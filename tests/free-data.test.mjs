@@ -34,3 +34,15 @@ test("排骨飯優先精確店名，排除甜點與麵店並標示便當候選",
  assert.equal(shopMatchStrength(shops[0],intent.query),0);
  assert.equal(new URL(mapsSearchUrl(intent.query,"中壢區")).searchParams.get("query"),"排骨飯 中壢區");
 });
+
+test("雞蛋糕需求不可降級成一般甜點推薦",()=>{
+ const shop=(name,cuisines,distanceKm)=>({name,cuisines,distanceKm,isDeliveryAvailable:true});
+ const unrelated=[shop("貓芭芭甘草芭樂",["甜點","水果/果汁"],0.215),
+  shop("熊豆花",["甜點","豆花"],0.336),shop("甜緣冰品豆花店",["甜點","豆花"],0.413)];
+ const intent=intentOf("我想吃雞蛋糕，預算 150 元");
+ assert.equal(intent.query,"雞蛋糕");assert.equal(intent.budget,150);
+ assert.deepEqual(rankNearby(unrelated,intent),[]);
+ assert.deepEqual(rankNearby([...unrelated,shop("爆漿雞蛋糕",["甜點"],1)],intent).map(s=>s.name),["爆漿雞蛋糕"]);
+ assert.equal(intentOf("我想吃甜點").query,undefined);
+ assert.equal(intentOf("我想吃豆花").query,"豆花");
+});

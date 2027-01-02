@@ -25,8 +25,11 @@ export function intentOf(text){
  const result={category,brand,budget:budget?Number(budget[1]):null};
  const riceDish=text.match(/(排骨|雞腿|雞肉|滷肉|控肉|燒肉|炸雞|豬排)(飯|便當|餐盒)/);
  if(riceDish&&!brand)result.query=riceDish[0];
+ // Preserve the requested dessert even when its name contains a broad category such as 蛋糕.
+ const dessert=text.match(/雞蛋糕|雞蛋仔|珍珠奶酪|雞蛋布丁|甜甜圈|冰淇淋|馬卡龍|舒芙蕾|可麗餅|鬆餅|泡芙|布丁|豆花|蛋糕/);
+ if(dessert&&!brand&&!riceDish)result.query=dessert[0];
  const specificDish=text.match(/牛肉麵|酸辣粉|義大利麵|雞肉飯|咖哩飯|咖喱飯|水餃|鍋貼|壽司/);
- if(specificDish&&!brand&&!riceDish)result.query=specificDish[0];
+ if(specificDish&&!brand&&!riceDish&&!dessert)result.query=specificDish[0];
  if(!category&&!brand){
   const match=text.trim().match(/^(?:我)?(?:現在)?(?:想吃|想喝|想找|幫我找|找)([\p{L}\p{N}]{2,20})(?:[，,。！!]|$)/u);
   if(match&&!/^(東西|什麼|甚麼|點東西|附近餐點|飯)$/.test(match[1]))result.query=match[1];
