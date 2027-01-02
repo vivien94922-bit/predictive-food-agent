@@ -64,11 +64,13 @@ export function rankNearby(shops,intent,budget=200,records=[],preferences={}){
  .filter(s=>!excluded.some(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)))
  .filter(s=>!terms.length||terms.some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase())))
  .filter(s=>s.minOrderAmount==null||s.minOrderAmount+(s.deliveryFee||0)<=budget)
- .map(s=>({shop:s,score:liked.filter(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*2+(s.rating??0)*2-(s.distanceKm??10)*1.5-(s.deliveryFee??30)/25-2*feedbackPenalty(preferences.demoPenalties,[s.name,...(s.cuisines||[])]) + records.filter(r=>r.shop===s.name&&r.feedback).reduce((n,r)=>n+(r.feedback.rating<=2?-3:1),0)}))
- .sort((a,b)=>{
-  const matches=s=>(preferences.contextTerms||[]).some(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t));
-  return Number(matches(b.shop))-Number(matches(a.shop))||b.score-a.score;
- }).slice(0,3).map(x=>x.shop);
+ .map(s=>({shop:s,score:-(preferences.disliked||[]).filter(t=>t&&[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*3+liked.filter(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*2+(s.rating??0)*2-(s.distanceKm??10)*1.5-(s.deliveryFee??30)/25-2*feedbackPenalty(preferences.demoPenalties,[s.name,...(s.cuisines||[])]) + (preferences.shopPreferences?0:records.filter(r=>r.shop===s.name&&r.feedback).reduce((n,r)=>n+(r.feedback.rating<=2?-3:1),0))}));
+ const matchesContext=s=>(preferences.contextTerms||[]).some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase()));
+ return eligible
+ .map(entry=>({...entry,score:entry.score+shopPreferenceScore(preferences.shopPreferences,entry.shop.name,entry.shop.channel)}))
+ .sort((a,b)=>(preferences.shopPreferences?compareShopPreference(a.shop,b.shop,preferences.shopPreferences):0)||
+  (preferences.contextTerms?.length?Number(matchesContext(b.shop))-Number(matchesContext(a.shop)):0)||
+  (preferences.nearestFirst?((a.shop.distanceKm??Infinity)-(b.shop.distanceKm??Infinity)||b.score-a.score):b.score-a.score)).slice(0,3).map(x=>x.shop);
 }
 export function makeRequest(draft,confirmed){
  if(!confirmed||!draft.shop||!draft.item||!draft.address||!draft.payment||!Number.isFinite(draft.total)||draft.total<=0)throw Error("請完成確認資料");
@@ -76,6 +78,59 @@ export function makeRequest(draft,confirmed){
 }
 export function learnFeedback(record,feedback){
  return {...record,feedback:{...feedback},preference:feedback.again==="否"||feedback.rating<=2?"降低此品項推薦":"保留正向偏好"};
+}
+export function mealFeedback(rating,detail=""){
+ const value=Number(rating);
+ if(!Number.isInteger(value)||value<1||value>5)throw Error("請選擇 1–5 顆星。");
+ if(typeof detail!=="string"||detail.trim().length>500)throw Error("改善建議請限制在 500 字內。");
+ return {rating:value,detail:detail.trim()};
+}
+export function isDeliveredStatus(status){
+ const text=String(status||"");
+ return !/未|尚未|取消|失敗|not\s+delivered|cancel|fail/i.test(text)&&/已送達|^送達$|\bdelivered\b/i.test(text);
+}
+export function updateDemoPenalties(penalties,record,previousRating,rating){
+ const next={...(penalties||{})};
+ const before=Number.isInteger(previousRating)&&previousRating<=2;
+ const after=rating<=2;
+ if(before===after)return next;
+ for(const key of new Set([record.shop,record.item,record.category].filter(Boolean))){
+  const count=Math.max(0,(next[key]||0)+(after?1:-1));
+  if(count)next[key]=count;else delete next[key];
+ }
+ return next;
+}
+export function shopPreferenceKey(name,channel=""){
+ return JSON.stringify([String(channel||"").trim(),String(name||"").trim()]);
+}
+export function updateShopPreference(weights,record,previousRating,rating){
+ const next={...(weights||{})};
+ if(!record?.shop)return next;
+ const key=shopPreferenceKey(record.shop,record.channel);
+ const current=next[key]||{count:0,sum:0};
+ const valid=n=>Number.isInteger(n)&&n>=1&&n<=5;
+ let count=current.count,sum=current.sum;
+ if(valid(previousRating)&&count>0){count--;sum-=previousRating;}
+ if(valid(rating)){count++;sum+=rating;}
+ if(count>0)next[key]={count,sum};else delete next[key];
+ return next;
+}
+export function shopPreferenceScore(weights,name,channel){
+ const keys=new Set([shopPreferenceKey(name,channel),shopPreferenceKey(name,"")]);
+ let count=0,sum=0;
+ for(const key of keys){const entry=weights?.[key];if(entry&&entry.count>0){count+=entry.count;sum+=entry.sum;}}
+ return count?2*(sum-3*count)/(count+2):0;
+}
+export function compareShopPreference(a,b,weights){
+ const score=s=>shopPreferenceScore(weights,s.name,s.channel);
+ const distance=s=>Number.isFinite(s.distanceKm)?s.distanceKm:Infinity;
+ const delta=score(b)-score(a);
+ if(delta)return delta;
+ const x=distance(a),y=distance(b);
+ return x===y?0:x-y;
+}
+export function rebuildShopPreferences(records=[]){
+ return records.reduce((weights,r)=>r.feedback?updateShopPreference(weights,r,undefined,r.feedback.rating):weights,{});
 }
 
 
