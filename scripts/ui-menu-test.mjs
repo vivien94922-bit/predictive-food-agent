@@ -16,13 +16,27 @@ try{
  await context.route("**/*",async route=>{
   const url=new URL(route.request().url());
   if(url.hostname!=="127.0.0.1")return route.abort();
-  if(url.pathname==="/api/shops")return route.fulfill({json:{shops:[{
-   name:"測試早餐店",code:"test",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["早餐"],distanceKm:1
-  }],sources:{foodpanda:"connected"}}});
+  if(url.pathname==="/api/shops")return route.fulfill({json:{shops:[
+   {name:"測試早餐店",code:"test",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["早餐"],distanceKm:1},
+   {name:"測試飲料店",code:"drink",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["飲料"],distanceKm:2},
+   {name:"測試焗烤店",code:"bake",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["焗烤"],distanceKm:3}
+  ],sources:{foodpanda:"connected"}}});
+  if(url.pathname==="/api/agent/plan"){
+   const text=route.request().postDataJSON()?.text||"";
+   const shop=text.includes("飲料")?["測試飲料店","drink","紅茶"]:text.includes("焗烤")?["測試焗烤店","bake","焗烤飯"]:null;
+   if(shop)return route.fulfill({json:{sourceStatus:"connected",candidates:[{
+    shop:shop[0],shopCode:shop[1],name:shop[2],channel:"foodpanda",price:50,distanceKm:2
+   }]}});
+   return route.fulfill({json:{sourceStatus:"not_configured",candidates:[]}});
+  }
   if(["/api/menu/search","/api/agent/plan"].includes(url.pathname))
    return route.fulfill({json:{status:"not_configured",items:[],sourceStatus:"not_configured",candidates:[]}});
-  if(url.pathname==="/api/public-menu")return route.fulfill({json:publicFound?{status:"found",
-   items:[{name:"測試蛋餅",price:50,source:"https://example.com/menu"}]}:{status:"no_results",items:[]}});
+  if(url.pathname==="/api/public-menu"){
+   const item=route.request().postDataJSON()?.item;
+   if(item==="海鮮丼")return route.fulfill({json:{status:"found",items:[{name:item,price:160,source:"https://example.com/seafood"}]}});
+   return route.fulfill({json:publicFound?{status:"found",
+    items:[{name:"測試蛋餅",price:50,source:"https://example.com/menu"}]}:{status:"no_results",items:[]}});
+  }
   if(url.pathname.startsWith("/api/muse-")&&url.pathname.endsWith("/config"))return route.fulfill({json:{enabled:false}});
   if(url.pathname==="/api/chat")return route.fulfill({json:{status:"not_configured"}});
   if(url.pathname==="/api/ai/status")return route.fulfill({json:{status:"not_configured"}});
@@ -49,7 +63,13 @@ try{
  await page.locator("#compose button[type=submit]").click();
  await page.getByText(/已改為 2 份/).waitFor();
  await page.getByRole("button",{name:"確認模擬送出"}).click();
- await page.getByRole("heading",{name:"餐點美味評分"}).waitFor({timeout:20000});
+ await page.getByRole("button",{name:"吃完再評分"}).waitFor({timeout:20000});
+ if(await page.locator("dialog[open]").count())throw Error("送達後不應跳出回饋視窗");
+ await page.getByRole("button",{name:"吃完再評分"}).click();
+ await page.getByRole("heading",{name:"餐點美味評分"}).waitFor();
+ await page.getByRole("button",{name:"稍後再說"}).click();
+ if(await page.getByRole("radio",{name:"2 顆星"}).count())throw Error("稍後評分應收合");
+ await page.getByRole("button",{name:"吃完再評分"}).click();
  if(await page.getByRole("button",{name:"下一步"}).isEnabled())throw Error("未評分不可繼續");
  await page.getByRole("radio",{name:"2 顆星"}).check();
  await page.getByRole("button",{name:"下一步"}).click();
@@ -66,8 +86,32 @@ try{
  publicFound=false;
  await page.getByRole("button",{name:"選這家"}).first().click();
  await page.getByLabel("想吃的品項").fill("海鮮丼");
- await page.getByRole("status").filter({hasText:"假設外送費"}).waitFor();
+ await page.getByRole("button",{name:"海鮮丼 · NT$ 160"}).click();
+ const breakdown=page.getByRole("status").filter({hasText:"費用明細"});
+ await breakdown.getByText("公開參考單價",{exact:true}).waitFor();
+ await page.getByLabel("數量 1–20").fill("2");
+ await breakdown.getByText("NT$ 320",{exact:true}).waitFor();
+ await breakdown.getByText("預估外送費",{exact:true}).waitFor();
+ await breakdown.getByText("預估總額",{exact:true}).waitFor();
+ if(await page.getByRole("link",{name:"查看選擇品項的來源"}).getAttribute("href")!=="https://example.com/seafood")
+  throw Error("公開價格來源未保留");
+ await breakdown.getByText("外送費為估算",{exact:false}).waitFor();
  if(await page.getByLabel(/平台顯示的品項價格/).count())throw Error("不應要求輸入價格");
+ await page.locator("dialog[open]").getByRole("button",{name:"取消"}).click();
+ const send=async text=>{
+  await page.locator("#input").fill(text);await page.locator("#compose button[type=submit]").click();
+ };
+ await send("想喝飲料");
+ await page.locator("#food-options").getByRole("button",{name:/紅茶.*測試飲料店/}).waitFor();
+ await page.locator("#food-options").getByRole("button",{name:/紅茶.*測試飲料店/}).click();
+ await page.locator("dialog[open]").getByRole("button",{name:"取消"}).click();
+ await page.locator("#food-options").getByRole("button",{name:"推薦附近三間店"}).click();
+ await page.locator("#food-options").getByRole("button",{name:/測試早餐店/}).waitFor();
+ await page.locator("#food-options").getByRole("button",{name:/測試飲料店/}).waitFor();
+ await page.locator("#food-options").getByRole("button",{name:/測試焗烤店/}).waitFor();
+ await send("我想吃焗烤");
+ await page.locator("#food-options").getByRole("button",{name:/焗烤飯.*測試焗烤店/}).waitFor();
+ if(await page.locator("#food-options").getByRole("button",{name:/測試飲料店/}).count())throw Error("限縮焗烤後不應顯示飲料店");
  const corrupt=await context.newPage();
  await corrupt.addInitScript(()=>localStorage.setItem("pfa-agent","{broken"));
  await corrupt.goto("http://127.0.0.1:"+server.address().port);

@@ -159,9 +159,10 @@ export function createApp({demoMode=false,demoClock=Date.now,nearby=fetchNearbyS
       if(req.method==="POST"&&url.pathname==="/api/public-menu"){
         try{
           let body="";for await(const chunk of req){body+=chunk;if(body.length>1000)return send(413,{error:"內容過長"});}
-          const {shop}=JSON.parse(body);
-          if(typeof shop!=="string"||!shop.trim()||shop.length>100)return send(400,{error:"店家名稱格式錯誤"});
-          return send(200,await lookupPublicMenu(shop));
+          const {shop,item=""}=JSON.parse(body);
+          if(typeof shop!=="string"||!shop.trim()||shop.length>100||typeof item!=="string"||item.length>100)
+            return send(400,{error:"店家或品項格式錯誤"});
+          return send(200,await lookupPublicMenu(shop,{item}));
         }catch(e){return send(503,{error:e.message});}
       }
       if(req.method==="POST"&&url.pathname==="/api/agent/plan"){
