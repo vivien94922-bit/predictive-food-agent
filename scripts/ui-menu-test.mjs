@@ -56,6 +56,9 @@ try{
   if(url.pathname==="/api/google-places"&&url.searchParams.get("query")==="冰淇淋")return route.fulfill({json:googleFailure?{status:"key_restricted",items:[]}:{status:"ok",items:[{
    name:"天下奇冰中原創始店",address:"桃園市中壢區",distanceKm:0.35,openNow:true,delivery:true,matchBasis:"place_type",attributions:[]
   }]}});
+  if(url.pathname==="/api/google-places"&&url.searchParams.get("query")==="草莓蛋糕")return route.fulfill({json:{status:"ok",items:[{
+   name:"阿明小吃",address:"中壢區",distanceKm:0.5,matchBasis:"search_result",attributions:[]
+  }]}});
   if(url.pathname==="/api/google-places")return route.fulfill({json:{status:"ok",items:dessertScenario===1?[{
    name:"光禾雞蛋糕",address:"桃園市中壢區",distanceKm:0.8,openNow:true,delivery:false,takeout:true,
    url:"https://maps.google.com/?cid=123",attributions:[]
@@ -167,6 +170,8 @@ try{
  await page.locator(".google-places").getByText(/天下奇冰中原創始店.*店家類型符合/).waitFor();
  googleFailure=true;await send("我想吃冰淇淋");
  await page.getByText("Google 拒絕此金鑰的伺服器請求，請檢查金鑰限制。").waitFor();
+ await send("我想吃草莓蛋糕");
+ await page.locator(".google-places").getByText(/阿明小吃.*是否販售此品項尚未確認/).waitFor();
  const corrupt=await context.newPage();
  await corrupt.addInitScript(()=>localStorage.setItem("pfa-agent","{broken"));
  await corrupt.goto("http://127.0.0.1:"+server.address().port);

@@ -2,7 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {intentOf,rankNearby,makeRequest,learnFeedback} from "../agent-logic.mjs";
 test("recognizes compound drinks and budget",()=>{
- assert.deepEqual(intentOf("想喝波霸紅茶拿鐵，預算 180 元"),{category:"飲料",brand:"",budget:180});
+ assert.deepEqual(intentOf("想喝波霸紅茶拿鐵，預算 180 元"),{category:"飲料",brand:"",budget:180,query:"波霸紅茶拿鐵"});
+});
+
+test("保留具體餐點名稱與修飾語",()=>{
+ assert.equal(intentOf("我想吃附近的草莓蛋糕，預算 150 元").query,"草莓蛋糕");
+ assert.equal(intentOf("想吃一碗牛肉麵").query,"牛肉麵");
+ assert.equal(intentOf("想吃甜點").query,undefined);
+ assert.equal(intentOf("想吃麥當勞薯條").query,"薯條");
 });
 test("brand and availability are respected",()=>{
  const shops=[{name:"星巴克",cuisines:["咖啡"],isDeliveryAvailable:true,distanceKm:1},{name:"其他咖啡",cuisines:["咖啡"],isDeliveryAvailable:true},{name:"星巴克停業",cuisines:["咖啡"],isDeliveryAvailable:true,isTemporaryClosed:true}];
