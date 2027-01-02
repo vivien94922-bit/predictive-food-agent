@@ -60,7 +60,7 @@ test("calendar social event is acknowledged once",()=>{
 import {mealGreeting} from "../agent-logic.mjs";
 test("evening greeting respects meal confirmation and quiet hours",()=>{
  const evening=new Date(2026,11,21,19,0);
- assert.equal(mealGreeting(evening),"寶寶晚上好，想吃些甚麼嗎？");
+ assert.equal(mealGreeting(evening),"寶寶晚上好，想找吃的再告訴我喔。");
  assert.doesNotMatch(mealGreeting(evening,true),/想吃/);
  assert.doesNotMatch(mealGreeting(evening,false,true),/想吃/);
 });

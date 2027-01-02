@@ -150,7 +150,21 @@ export function reminderDecision({now,times,closed,active,quietStart,quietEnd,ev
 export function mealGreeting(now,alreadyAte=false,quiet=false){
  const hour=now.getHours();
  const greeting=hour<6?"凌晨好":hour<12?"早安":hour<18?"下午好":"晚上好";
- return "寶寶"+greeting+"，"+(alreadyAte||quiet?"今天過得好嗎？":"想吃些甚麼嗎？");
+ return "寶寶"+greeting+"，"+(alreadyAte||quiet?"今天過得好嗎？":"想找吃的再告訴我喔。");
+}
+export function mealPrompt(index,{suggestion=null,rainAtHome=false}={}){
+ const meal=["早餐","午餐","晚餐","宵夜","點心"][index]||"用餐";
+ if(suggestion?.shop&&suggestion?.label){
+  return "寶寶，"+(rainAtHome?"外面下雨了，":"")+"要看看附近「"+suggestion.shop+"」的「"+suggestion.label+"」嗎？";
+ }
+ return "寶寶，"+(rainAtHome?"外面下雨了，":"")+meal+"時間到了，要幫你找附近營業中的餐點嗎？";
+}
+export function isSocialGreeting(text){
+ return /^(?:你好|您好|嗨|哈囉|哈啰|早安|午安|晚安|早上好|下午好|晚上好|hello|hi)[，,。！!？?\s]*$/i.test(text.trim());
+}
+export function singleSentence(text){
+ const clean=String(text||"").trim().replace(/\s+/g," ");
+ return clean.match(/^.*?[。！？!?]/)?.[0]||clean;
 }
 export function greetingChoices(){
  return [{label:"要",action:"recommend"},{label:"不要",action:"decline"}];
