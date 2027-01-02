@@ -549,15 +549,34 @@ function history(){
  if(!prefs.records.length){say("目前沒有訂單紀錄。");return;}
  say(prefs.records.map(r=>r.shop+" · "+r.item+" · "+r.status+(r.mode==="simulation"?"（模擬）":"")).join("\n"));
  const latest=prefs.records.find(r=>r.orderId);
- if(latest)choices([["更新最新訂單狀態",()=>track(latest.orderId)],["留下回饋",()=>feedback(prefs.records[0])]]);
+ const delivered=prefs.records.filter(r=>isDeliveredStatus(r.status));
+ choices([...(latest?[["更新最新訂單狀態",()=>track(latest.orderId)]]:[]),
+  ...delivered.map((r,i)=>[(r.feedback?"修改回饋":"留下回饋")+" · "+r.shop+" · "+r.item+"（"+(i+1)+"）",()=>feedback(r)])]);
+}
+const feedbackCards=new WeakMap();
+function feedbackCard(record){
+ let card=feedbackCards.get(record);
+ if(!card||!card.isConnected){
+  card=document.createElement("section");card.className="meal-feedback";
+  card.setAttribute("aria-label","用餐回饋");
+  feedbackCards.set(record,card);thread.append(card);
+ }
+ return card;
+}
+function deferFeedback(record){
+ const card=feedbackCard(record);
+ const text=document.createElement("p");
+ text.textContent="寶寶，吃完再評分就好。"+[record.shop,record.item].filter(Boolean).join(" · ");
+ const actions=document.createElement("div");actions.className="feedback-actions";
+ button("吃完再評分",()=>feedback(record),actions);
+ button("先不用",()=>card.remove(),actions);
+ card.replaceChildren(text,actions);
 }
 function feedback(record=prefs.records[0]){
  if(typeof record==="string")record=prefs.records.find(r=>r.orderId===record);
  if(!record){say("目前沒有可回饋的請求。");return;}
- if(document.querySelector(".meal-feedback"))return;
- const d=document.createElement("dialog"),form=document.createElement("form");
- d.className="meal-feedback";d.setAttribute("aria-labelledby","feedback-title");
- const title=document.createElement("h2");title.id="feedback-title";
+ const card=feedbackCard(record),form=document.createElement("form");
+ const title=document.createElement("h2");
  const subtitle=document.createElement("p");subtitle.className="feedback-subtitle";
  subtitle.textContent=[record.shop,record.item].filter(Boolean).join(" · ");
  const ratingStep=document.createElement("fieldset"),legend=document.createElement("legend");
@@ -587,7 +606,7 @@ function feedback(record=prefs.records[0]){
  const actions=document.createElement("div");actions.className="feedback-actions";
  const next=document.createElement("button");next.type="submit";next.textContent="下一步";next.disabled=!rating;
  const back=document.createElement("button");back.type="button";back.textContent="返回評分";back.hidden=true;
- const cancel=document.createElement("button");cancel.type="button";cancel.textContent="取消";cancel.onclick=()=>d.close();
+ const cancel=document.createElement("button");cancel.type="button";cancel.textContent="稍後再說";cancel.onclick=()=>deferFeedback(record);
  const showStep=n=>{
   step=n;ratingStep.hidden=n!==1;detailStep.hidden=n!==2;back.hidden=n!==2;
   title.textContent=n===1?"餐點美味評分":"改善建議";next.textContent=n===1?"下一步":"送出回饋";
@@ -595,7 +614,8 @@ function feedback(record=prefs.records[0]){
  };
  back.onclick=()=>showStep(1);
  actions.append(next,back,cancel);form.append(ratingStep,detailStep,actions);
- d.append(title,subtitle,form);title.textContent="餐點美味評分";paint(rating);
+ card.replaceChildren(title,subtitle,form);title.textContent="餐點美味評分";paint(rating);
+ card.scrollIntoView({block:"nearest"});
  form.onsubmit=e=>{
   e.preventDefault();
   if(step===1){if(rating)showStep(2);return;}
@@ -605,15 +625,13 @@ function feedback(record=prefs.records[0]){
   Object.assign(record,learnFeedback(record,result));
   if(!previous&&record.item)prefs.learningProfile=recordFeedback(prefs.learningProfile||{},record.item,result);
   if(demoOrder?.feedbackRecord===record)demoOrder.phase="done";
-  save();d.close();choices([]);say("已記錄你的用餐回饋。");
+  save();card.remove();feedbackCards.delete(record);say("已記錄你的用餐回饋。");
  };
- d.onclose=()=>d.remove();document.body.append(d);d.showModal();
 }
 function offerFeedback(record){
  if(!record||record.feedback||record.feedbackOffered)return;
  record.feedbackOffered=true;save();
- choices([["評分餐點",()=>feedback(record)]]);
- if(!document.hidden&&!document.querySelector("dialog[open]"))feedback(record);
+ deferFeedback(record);
 }
 function orderSay(text,stage){say(text);}
 function handleDemoMessage(text){

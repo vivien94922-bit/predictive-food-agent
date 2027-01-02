@@ -53,7 +53,13 @@ try{
  await page.locator("#compose button[type=submit]").click();
  await page.getByText(/已改為 2 份/).waitFor();
  await page.getByRole("button",{name:"確認模擬送出"}).click();
- await page.getByRole("heading",{name:"餐點美味評分"}).waitFor({timeout:20000});
+ await page.getByRole("button",{name:"吃完再評分"}).waitFor({timeout:20000});
+ if(await page.locator("dialog[open]").count())throw Error("送達後不應跳出回饋視窗");
+ await page.getByRole("button",{name:"吃完再評分"}).click();
+ await page.getByRole("heading",{name:"餐點美味評分"}).waitFor();
+ await page.getByRole("button",{name:"稍後再說"}).click();
+ if(await page.getByRole("radio",{name:"2 顆星"}).count())throw Error("稍後評分應收合");
+ await page.getByRole("button",{name:"吃完再評分"}).click();
  if(await page.getByRole("button",{name:"下一步"}).isEnabled())throw Error("未評分不可繼續");
  await page.getByRole("radio",{name:"2 顆星"}).check();
  await page.getByRole("button",{name:"下一步"}).click();
