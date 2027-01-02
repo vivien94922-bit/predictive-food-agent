@@ -9,14 +9,19 @@ try{
  browser=await chromium.launch({headless:true});
  const context=await browser.newContext({geolocation:{latitude:24.95,longitude:121.24},permissions:["geolocation"]});
  const page=await context.newPage();
- let publicFound=true,priorityScenario=false;
+ let publicFound=true,priorityScenario=false,dessertScenario=0;
  await page.addInitScript(()=>localStorage.setItem("pfa-agent",JSON.stringify({
   active:true,setupComplete:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,hard:[],records:[],closed:{}
  })));
  await context.route("**/*",async route=>{
   const url=new URL(route.request().url());
   if(url.hostname!=="127.0.0.1")return route.abort();
-  if(url.pathname==="/api/shops")return route.fulfill({json:{shops:priorityScenario?[
+  if(url.pathname==="/api/shops")return route.fulfill({json:{shops:dessertScenario?[
+   {name:"貓芭芭甘草芭樂",code:"fruit",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["甜點","水果/果汁"],distanceKm:0.215},
+   {name:"熊豆花",code:"tofu",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["甜點","豆花"],distanceKm:0.336},
+   {name:"甜緣冰品豆花店",code:"ice",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["甜點","豆花"],distanceKm:0.413},
+   ...(dessertScenario===2?[{name:"爆漿雞蛋糕",code:"cake",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["甜點"],distanceKm:1}]:[])
+  ]:priorityScenario?[
    {name:"Amber 可麗餅",code:"sweet",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["甜點"],distanceKm:0.05},
    {name:"酸辣粉",code:"noodle",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["麵食"],distanceKm:0.08},
    {name:"正忠排骨飯",code:"pork",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["飯盒供應商"],distanceKm:1},
@@ -45,7 +50,7 @@ try{
   }
   if(url.pathname.startsWith("/api/muse-")&&url.pathname.endsWith("/config"))return route.fulfill({json:{enabled:false}});
   if(url.pathname==="/api/chat")return route.fulfill({json:{status:"not_configured"}});
-  if(url.pathname==="/api/places")return route.fulfill({json:{status:"ok",items:priorityScenario?[{
+  if(url.pathname==="/api/places")return route.fulfill({json:{status:"ok",items:priorityScenario&&!dessertScenario?[{
    name:"食鼎香排骨",address:"中壢區中華路",distanceKm:1.2,url:"https://www.openstreetmap.org/node/123"
   }]:[]}});
   if(url.pathname==="/api/ai/status")return route.fulfill({json:{status:"not_configured"}});
@@ -138,6 +143,17 @@ try{
  await page.getByText("其他附近店家 · OpenStreetMap").waitFor();
  await page.getByText(/食鼎香排骨 · 1.2 km/).waitFor();
  await page.getByText("地圖店家資料，營業時間、品項與外送服務需另行確認。").waitFor();
+ dessertScenario=1;await page.reload();
+ await page.locator("#context").filter({hasText:"Foodpanda 已連線"}).waitFor();
+ await send("我想吃雞蛋糕");
+ await page.getByText(/附近尚未找到符合「雞蛋糕」/).waitFor();
+ if(await page.locator("article.option").count())throw Error("沒有雞蛋糕時不可推薦其他甜點");
+ await page.getByRole("link",{name:"在 Google 地圖搜尋「雞蛋糕」"}).waitFor();
+ dessertScenario=2;await page.reload();
+ await page.locator("#context").filter({hasText:"Foodpanda 已連線"}).waitFor();
+ await send("我想吃雞蛋糕");
+ await page.locator("article.option").filter({hasText:"爆漿雞蛋糕"}).waitFor();
+ if(await page.locator("article.option").count()!==1)throw Error("只應顯示符合雞蛋糕的店家");
  const corrupt=await context.newPage();
  await corrupt.addInitScript(()=>localStorage.setItem("pfa-agent","{broken"));
  await corrupt.goto("http://127.0.0.1:"+server.address().port);
