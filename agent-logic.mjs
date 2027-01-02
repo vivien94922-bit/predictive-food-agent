@@ -42,6 +42,7 @@ export function shopMatchStrength(shop,query){
  const term=String(query||"").trim().toLowerCase();
  if(!term)return 0;
  if(haystack.includes(term))return 3;
+ if(term==="冰淇淋"&&/冰品|霜淇淋|ice[ _-]?cream/.test(haystack))return 2;
  const rice=term.match(/^(排骨|雞腿|雞肉|滷肉|控肉|燒肉|炸雞|豬排)(飯|便當|餐盒)$/);
  if(rice){
   if(haystack.includes(rice[1]))return 2;

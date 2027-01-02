@@ -141,8 +141,14 @@ async function showGooglePlaces(query,version,showNotice=false){
   const response=await fetch("/api/google-places?"+params,{signal:AbortSignal.timeout(12000)});
   if(!response.ok)return;const data=await response.json();if(version!==placeSearchVersion)return;
   if(data.status!=="ok"){
-   if(showNotice){const note=document.createElement("p");note.className="bubble";
-    note.textContent=data.status==="not_configured"?"Google Maps 店家搜尋尚未設定金鑰，可使用地圖搜尋連結。":"Google Maps 店家搜尋暫時無法使用。";thread.append(note);}
+   if(showNotice||data.status!=="not_configured"){const note=document.createElement("p");note.className="bubble";
+    const messages={not_configured:"Google Maps 店家搜尋尚未設定金鑰，可使用地圖搜尋連結。",
+     invalid_key:"Google Maps 金鑰無效，請檢查 Render 的設定。",api_disabled:"請確認 Google Places API (New) 已啟用。",
+     billing_required:"Google 回報帳務設定不符，請確認使用的是 Maps Demo Key。",
+     key_restricted:"Google 拒絕此金鑰的伺服器請求，請檢查金鑰限制。",
+     quota_exceeded:"Google Maps 搜尋額度已用完，請稍後再試。",limit:"今日應用程式的 Google 搜尋上限已達。",
+     invalid_request:"Google Maps 搜尋請求格式有誤，請檢查服務設定。"};
+    note.textContent=messages[data.status]||"Google Maps 店家搜尋暫時無法使用。";thread.append(note);}
    return;
   }
   if(!data.items?.length)return;
@@ -150,7 +156,7 @@ async function showGooglePlaces(query,version,showNotice=false){
   const title=document.createElement("strong");title.textContent="Google Maps · 附近店家";group.append(title);
   for(const p of data.items){
    const row=document.createElement("div");row.className="shop-links";
-   const text=document.createElement("span");text.textContent=[p.name,p.address,p.distanceKm+" km",
+   const text=document.createElement("span");text.textContent=[p.name,p.address,p.distanceKm+" km",p.matchBasis==="place_type"?"店家類型符合，品項請確認":"",
     p.openNow===true?"營業中":p.openNow===false?"目前未營業":"營業時間未知",
     p.delivery===true?"提供外送":p.delivery===false?"未提供外送":"外送資訊未知",
     p.takeout===true?"可外帶":""].filter(Boolean).join(" · ");row.append(text);
