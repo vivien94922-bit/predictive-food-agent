@@ -18,5 +18,6 @@ export function deploymentAccess(req,password){
 }
 
 export function listenHost(env=process.env){
- return env.RENDER==="true"?"0.0.0.0":"127.0.0.1";
+ if(env.RENDER==="true")return "0.0.0.0";
+ return env.HOST?.trim()||"0.0.0.0";
 }

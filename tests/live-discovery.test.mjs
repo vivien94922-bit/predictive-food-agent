@@ -34,7 +34,9 @@ test("public deployment requires credentials and rejects cross-site writes",()=>
  assert.equal(deploymentAccess({...req,headers:{host:"example.com"}},"secret").status,401);
  assert.equal(deploymentAccess(req,undefined).allowed,true);
  assert.equal(listenHost({RENDER:"true"}),"0.0.0.0");
- assert.equal(listenHost({}),"127.0.0.1");
+ assert.equal(listenHost({RENDER:"true",HOST:"127.0.0.1"}),"0.0.0.0");
+ assert.equal(listenHost({}),"0.0.0.0");
+ assert.equal(listenHost({HOST:"127.0.0.1"}),"127.0.0.1");
 });
 
 test("Gemini returns structured conversational food intent using history",async()=>{
