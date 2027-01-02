@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createGooglePlaces,normalizeGooglePlaces} from "../src/google-places.mjs";
+import {createGooglePlaces,normalizeGooglePlaces,googleErrorStatus} from "../src/google-places.mjs";
+import {intentOf,rankNearby,shopMatchStrength} from "../agent-logic.mjs";
 
 const place=(name,lat,lon,extra={})=>({displayName:{text:name},location:{latitude:lat,longitude:lon},
  businessStatus:"OPERATIONAL",formattedAddress:"桃園市中壢區",googleMapsUri:"https://maps.google.com/?cid=123",...extra});
@@ -12,6 +13,27 @@ test("Google 店家保留營業及外送資訊，排除不符品項、永久停�
  const items=normalizeGooglePlaces(rows,24.95,121.24,"雞蛋糕");
  assert.deepEqual(items.map(p=>p.name),["光禾雞蛋糕","花果好日雞蛋糕"]);
  assert.equal(items[0].delivery,false);assert.equal(items[0].openNow,true);assert.equal(items[1].openNow,false);
+});
+
+test("冰淇淋店名不必含冰淇淋，依具體店家類型比對",()=>{
+ const rows=[place("天下奇冰中原創始店",24.95,121.241,{types:["ice_cream_shop"]}),
+  place("丸冰 maru's ice",24.951,121.24,{types:["ice_cream_shop"]}),
+  place("甜緣豆花",24.95,121.24,{types:["dessert_shop"]})];
+ const items=normalizeGooglePlaces(rows,24.95,121.24,"冰淇淋");
+ assert.deepEqual(items.map(p=>p.name),["天下奇冰中原創始店","丸冰 maru's ice"]);
+ assert.equal(items[0].matchBasis,"place_type");
+ const shops=[{name:"天下奇冰",cuisines:["冰品飲料店"],isDeliveryAvailable:true},
+  {name:"熊豆花",cuisines:["甜點"],isDeliveryAvailable:true}];
+ assert.equal(shopMatchStrength(shops[0],"冰淇淋"),2);
+ assert.deepEqual(rankNearby(shops,intentOf("我想吃冰淇淋")).map(s=>s.name),["天下奇冰"]);
+});
+test("Google 錯誤只回傳安全的分類，不洩漏金鑰或原始訊息",async()=>{
+ const body={error:{message:"secret",details:[{reason:"API_KEY_INVALID"}]}};
+ assert.equal(googleErrorStatus(400,body),"invalid_key");
+ assert.equal(googleErrorStatus(429,{}),"quota_exceeded");
+ assert.equal(googleErrorStatus(403,{error:{details:[{reason:"SERVICE_DISABLED"}]}}),"api_disabled");
+ const search=createGooglePlaces({key:"secret",request:async()=>({ok:false,status:403,json:async()=>body})});
+ assert.deepEqual(await search(24.95,121.24,"冰淇淋"),{status:"invalid_key",items:[]});
 });
 test("Google 搜尋需金鑰且只傳送指定欄位與位置",async()=>{
  assert.equal((await createGooglePlaces({key:""})(24.95,121.24,"雞蛋糕")).status,"not_configured");
