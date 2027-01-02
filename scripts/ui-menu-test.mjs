@@ -71,10 +71,15 @@ try{
  await page.getByRole("button",{name:"選這家"}).first().click();
  await page.getByLabel("想吃的品項").fill("海鮮丼");
  await page.getByRole("button",{name:"海鮮丼 · NT$ 160"}).click();
- await page.getByText("公開參考單價 NT$ 160",{exact:false}).waitFor();
+ const breakdown=page.getByRole("status").filter({hasText:"費用明細"});
+ await breakdown.getByText("公開參考單價",{exact:true}).waitFor();
+ await page.getByLabel("數量 1–20").fill("2");
+ await breakdown.getByText("NT$ 320",{exact:true}).waitFor();
+ await breakdown.getByText("預估外送費",{exact:true}).waitFor();
+ await breakdown.getByText("預估總額",{exact:true}).waitFor();
  if(await page.getByRole("link",{name:"查看選擇品項的來源"}).getAttribute("href")!=="https://example.com/seafood")
   throw Error("公開價格來源未保留");
- await page.getByRole("status").filter({hasText:"假設外送費"}).waitFor();
+ await breakdown.getByText("外送費為估算",{exact:false}).waitFor();
  if(await page.getByLabel(/平台顯示的品項價格/).count())throw Error("不應要求輸入價格");
  const corrupt=await context.newPage();
  await corrupt.addInitScript(()=>localStorage.setItem("pfa-agent","{broken"));

@@ -8,7 +8,11 @@ import {verifiedShopChoices} from "./agent-logic.mjs";
 import {platformShopLink} from "./agent-logic.mjs";
 import {publicReferenceChoices} from "./agent-logic.mjs";
 import {demoOrderCommand,feedbackPenalty,mealFeedback,updateDemoPenalties,isDeliveredStatus,updateShopPreference,rebuildShopPreferences,compareShopPreference,mealPrompt,isSocialGreeting,orderProgressMessage,isGeneralRecommendation} from "./agent-logic.mjs";
-import {estimateMealCost} from "./agent-logic.mjs";
+import {estimateMealCost,mealCostBreakdown} from "./agent-logic.mjs";
+function costRange(low,high){
+ const format=n=>Number(n).toLocaleString("en-US",{maximumFractionDigits:2});
+ return "NT$ "+format(low)+(low===high?"":"–"+format(high));
+}
 import {buildMuseHandoff} from "./src/handoff.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
 const demoInfo=await fetch("/api/demo/info",{signal:AbortSignal.timeout(3000)}).then(r=>r.ok?r.json():null).catch(()=>null);
@@ -336,8 +340,7 @@ async function draft(){
  ],v=>{
   const chosen=selectedOption(v.item);
   const item=chosen?.name??v.item.trim();
-  const estimate=estimateMealCost(item,Number(v.quantity),demoMode&&chosen?{unitLow:chosen.price,unitHigh:chosen.price,deliveryFee:30}:chosen?{unitLow:chosen.price,unitHigh:chosen.price,
-   deliveryFee:estimateMealCost(item,1,modelEstimate).deliveryFee}:modelEstimate);
+  const estimate=mealCostBreakdown(item,Number(v.quantity),demoMode&&chosen?{unitLow:1,unitHigh:1,deliveryFee:30}:modelEstimate,chosen?.price);
   const price=(estimate.unitLow+estimate.unitHigh)/2;
   if(!item||/^\d+$/.test(item)||!Number.isFinite(price)||price<=0||!Number.isInteger(+v.quantity)||+v.quantity<1||+v.quantity>20)throw Error("請確認品項名稱、價格及數量 1–20。");
   if(v.rememberFloor){prefs.deliveryFloor=v.floor;prefs.deliveryFloorAddress=v.address;save();}
@@ -345,7 +348,9 @@ async function draft(){
   if(demoMode&&chosen){return prepareQuote(shop,details,"simulation");}
   if(live&&!reference&&!isTest&&chosen?.dataSource==="real"){prepareQuote(shop,details,"live");return;}
   say("請確認訂餐需求，尚未送單或付款。\n"+shop.name+" · "+item+" × "+v.quantity+
-   "\n估計含外送費 NT$ "+estimate.totalLow+"–"+estimate.totalHigh+"（假設外送費 NT$ "+estimate.deliveryFee+"，未含平台其他費用）\n地址："+details.address+"\n付款方式："+v.payment+
+   "\n餐點小計："+costRange(estimate.subtotalLow,estimate.subtotalHigh)+
+   "\n預估外送費：NT$ "+estimate.deliveryFee+"\n預估總額："+costRange(estimate.totalLow,estimate.totalHigh)+
+   "\n未含平台服務費及折扣，實際金額以結帳為準。\n地址："+details.address+"\n付款方式："+v.payment+
    (isTest?"\n此為測試資料，非平台即時價格與供應狀態。":reference?"\n此為公開參考價，外送供應與價格尚未確認。":"\n尚未送單，請先核對平台資料。")+
    "\n請至平台確認最終費用並完成訂購。");
   demoOrder={shop:shop.name,channel:shop.channel,item,price,deliveryFee:estimate.deliveryFee,quantity:Number(v.quantity),address:details.address,
@@ -354,7 +359,7 @@ async function draft(){
   choices([["確認模擬送出",()=>send("確認送出")],["重新選餐",()=>{demoOrder=null;draft();}],
    ...(shop.channel==="Uber Eats"?[["交給 Muse 查詢真實報價",()=>window.dispatchEvent(new CustomEvent("muse-quote-prefill",{detail:{shop:shop.name,item,quantity:Number(v.quantity),address:details.address}}))]]:[])]);
  },(controls,form)=>{
-  const output=document.createElement("p");output.setAttribute("role","status");form.append(output);
+  const output=document.createElement("div");output.className="cost-breakdown";output.setAttribute("role","status");form.append(output);
   const source=document.createElement("a");source.textContent="查看選擇品項的來源";source.target="_blank";source.rel="noopener noreferrer";
   form.append(source);
   const lookup=document.createElement("button"),results=document.createElement("div"),lookupStatus=document.createElement("p");
@@ -367,10 +372,26 @@ async function draft(){
    if(chosen?.source)source.href=chosen.source;else source.removeAttribute("href");
    source.hidden=!chosen?.source;
    if(!item){output.textContent="選擇品項後顯示估算金額。";return;}
-   const fee=demoMode?30:estimateMealCost(item,1,modelEstimate).deliveryFee;
-   const cost=estimateMealCost(item,controls.quantity.value,chosen?{unitLow:chosen.price,unitHigh:chosen.price,deliveryFee:fee}:modelEstimate);
-   output.textContent=(chosen?.source?"公開參考單價 NT$ "+chosen.price+"，外送供應未確認。":"")+
-    "估計含外送 NT$ "+cost.totalLow+"–"+cost.totalHigh+"，假設外送費 NT$ "+cost.deliveryFee+"。";
+   const cost=mealCostBreakdown(item,controls.quantity.value,
+    demoMode&&chosen?{unitLow:1,unitHigh:1,deliveryFee:30}:modelEstimate,chosen?.price);
+   const heading=document.createElement("strong");heading.textContent="費用明細";
+   const list=document.createElement("dl");
+   const rows=[
+    [chosen?.source?"公開參考單價":"單價",costRange(cost.unitLow,cost.unitHigh)],
+    ["數量",cost.quantity+" 份"],
+    ["餐點小計",costRange(cost.subtotalLow,cost.subtotalHigh)],
+    ["預估外送費","NT$ "+cost.deliveryFee],
+    ["預估總額",costRange(cost.totalLow,cost.totalHigh)]
+   ];
+   for(const [label,value] of rows){
+    const row=document.createElement("div"),term=document.createElement("dt"),amount=document.createElement("dd");
+    term.textContent=label;amount.textContent=value;row.append(term,amount);
+    if(label==="預估總額")row.className="cost-total";
+    list.append(row);
+   }
+   const note=document.createElement("small");
+   note.textContent="外送費為估算，未含平台服務費及折扣。外送供應與最終金額以平台結帳為準。";
+   output.replaceChildren(heading,list,note);
   }
   async function searchPrice(item,current){
    lookup.disabled=true;lookupStatus.textContent="正在搜尋外送平台與公開菜單…";
@@ -388,7 +409,7 @@ async function draft(){
      pick.type="button";pick.textContent=row.name+" · NT$ "+row.price;
      link.href=row.source;link.target="_blank";link.rel="noopener noreferrer";link.textContent=" 來源";
      pick.onclick=()=>{publicPrice=row;controls.item.value=row.name;reference=true;results.replaceChildren();
-      lookupStatus.textContent="已選公開參考價，外送可售及結帳價格請至平台確認。";renderEstimate();};
+      lookupStatus.textContent="已選公開參考價，外送可售及結帳價格請至平台確認。";renderEstimate();loadEstimate(row.name,current);};
      line.append(pick,link);results.append(line);
     }
     if(!found.length){
@@ -402,6 +423,12 @@ async function draft(){
   lookup.onclick=()=>{const item=controls.item.value.trim();if(item&&!options.length){
    clearTimeout(timer);publicPrice=null;reference=false;searchPrice(item,++version).then(renderEstimate);
   }};
+  async function loadEstimate(item,current){
+   try{
+    const r=await fetch("/api/estimate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({shop:shop.name,item})});
+    const data=await r.json();if(current===version&&r.ok){modelEstimate=data.estimate;renderEstimate();}
+   }catch{}
+  }
   const update=()=>{
    if(publicPrice&&controls.item.value.trim()!==publicPrice.name){publicPrice=null;reference=false;}
    modelEstimate=null;const current=++version;clearTimeout(timer);results.replaceChildren();lookupStatus.textContent="";renderEstimate();
@@ -410,10 +437,7 @@ async function draft(){
    timer=setTimeout(async()=>{
     if(!options.length&&item.length>=2&&await searchPrice(item,current))return;
     if(current!==version)return;
-    try{
-     const r=await fetch("/api/estimate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({shop:shop.name,item})});
-     const data=await r.json();if(current===version){modelEstimate=data.estimate;renderEstimate();}
-    }catch{}
+    await loadEstimate(item,current);
    },900);
   };
   controls.item.addEventListener("input",update);

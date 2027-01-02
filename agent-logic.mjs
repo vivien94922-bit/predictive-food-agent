@@ -308,6 +308,14 @@ export function estimateMealCost(item,quantity=1,modelEstimate=null){
  }
  return {unitLow:low,unitHigh:high,deliveryFee:fee,totalLow:low*q+fee,totalHigh:high*q+fee};
 }
+export function mealCostBreakdown(item,quantity=1,modelEstimate=null,unitPrice=null){
+ const q=Number.isInteger(Number(quantity))&&Number(quantity)>0?Math.min(Number(quantity),20):1;
+ const base=estimateMealCost(item,q,modelEstimate);
+ const cost=Number.isFinite(unitPrice)&&unitPrice>0
+  ?{unitLow:unitPrice,unitHigh:unitPrice,deliveryFee:base.deliveryFee,
+    totalLow:unitPrice*q+base.deliveryFee,totalHigh:unitPrice*q+base.deliveryFee}:base;
+ return {...cost,quantity:q,subtotalLow:cost.unitLow*q,subtotalHigh:cost.unitHigh*q};
+}
 export function demoOrderCommand(text){
  const quantity=text.match(/(?:改成|改為|改|數量(?:改成|為)?|要)\s*([一二兩三四五六七八九十\d]+)\s*(?:份|個|碗|杯)/);
  if(quantity){

@@ -53,3 +53,10 @@ details.connection-status{align-self:flex-end;margin:3px 0 0;color:#69786b;font-
 .connection-status small{font-size:11px;margin:3px 5px}
 .connection-status button{font-size:11px;padding:3px 7px;margin:2px 5px;border-radius:6px}
 .connection-status summary:focus-visible{outline:2px solid #397452}
+.cost-breakdown{margin:14px 0;padding:16px;border:1px solid #ccdccb;border-radius:16px;background:#f3f8ef;color:#263e2d}
+.cost-breakdown>strong{font-size:1.08rem}
+.cost-breakdown dl{margin:10px 0}
+.cost-breakdown dl>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:6px 0}
+.cost-breakdown dd{margin:0;text-align:right;font-weight:650;font-variant-numeric:tabular-nums}
+.cost-breakdown .cost-total{border-top:1px solid #c7d9c4;margin-top:6px;padding-top:12px;color:#214a32;font-size:1.2rem;font-weight:750}
+.cost-breakdown small{display:block;color:#526652;line-height:1.5}
