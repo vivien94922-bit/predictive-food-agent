@@ -28,8 +28,11 @@ try{
  page.once("dialog",d=>d.accept());
  await page.getByRole("button",{name:"確認模擬訂購"}).click();
  await page.getByText(/模擬訂單已建立/).waitFor();
+ const progress=page.locator(".order-progress");
+ await progress.locator('[aria-current="step"]').getByText("待確認").waitFor();
  now+=31000;
  await page.getByRole("button",{name:"吃完再評分"}).waitFor({timeout:15000});
+ await progress.locator('[aria-current="step"]').getByText("已送達").waitFor();
  assert.equal(await dialog.count(),0);
  await page.getByRole("button",{name:"吃完再評分"}).click();
  const feedbackCard=page.locator(".meal-feedback");

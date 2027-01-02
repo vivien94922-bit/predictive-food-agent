@@ -63,7 +63,12 @@ try{
  await page.locator("#compose button[type=submit]").click();
  await page.getByText(/已改為 2 份/).waitFor();
  await page.getByRole("button",{name:"確認模擬送出"}).click();
+ const progress=page.locator(".order-progress");
+ await progress.locator('[aria-current="step"]').getByText("店家接單／製作").waitFor({timeout:15000});
+ await progress.locator('[aria-current="step"]').getByText("外送中").waitFor({timeout:15000});
  await page.getByRole("button",{name:"吃完再評分"}).waitFor({timeout:20000});
+ await progress.locator('[aria-current="step"]').getByText("已送達").waitFor();
+ if(await progress.count()!==1||await progress.locator("svg").count()!==4)throw Error("進度圖示應在同一張卡片更新");
  if(await page.locator("dialog[open]").count())throw Error("送達後不應跳出回饋視窗");
  await page.getByRole("button",{name:"吃完再評分"}).click();
  await page.getByRole("heading",{name:"餐點美味評分"}).waitFor();
