@@ -134,6 +134,33 @@ function showMapsSearch(query){
  externalLink("在 Google 地圖搜尋「"+query+"」",mapsSearchUrl(query,localArea()),line);thread.append(line);
 }
 let placeSearchVersion=0;
+async function showGooglePlaces(query,version,showNotice=false){
+ if(demoMode||!coords||!query)return;
+ try{
+  const params=new URLSearchParams({lat:coords.lat,lon:coords.lon,query});
+  const response=await fetch("/api/google-places?"+params,{signal:AbortSignal.timeout(12000)});
+  if(!response.ok)return;const data=await response.json();if(version!==placeSearchVersion)return;
+  if(data.status!=="ok"){
+   if(showNotice){const note=document.createElement("p");note.className="bubble";
+    note.textContent=data.status==="not_configured"?"Google Maps 店家搜尋尚未設定金鑰，可使用地圖搜尋連結。":"Google Maps 店家搜尋暫時無法使用。";thread.append(note);}
+   return;
+  }
+  if(!data.items?.length)return;
+  const group=document.createElement("section");group.className="option google-places";
+  const title=document.createElement("strong");title.textContent="Google Maps · 附近店家";group.append(title);
+  for(const p of data.items){
+   const row=document.createElement("div");row.className="shop-links";
+   const text=document.createElement("span");text.textContent=[p.name,p.address,p.distanceKm+" km",
+    p.openNow===true?"營業中":p.openNow===false?"目前未營業":"營業時間未知",
+    p.delivery===true?"提供外送":p.delivery===false?"未提供外送":"外送資訊未知",
+    p.takeout===true?"可外帶":""].filter(Boolean).join(" · ");row.append(text);
+   externalLink("查看 Google Maps",p.url||mapsSearchUrl(p.name,localArea()),row);
+   for(const a of p.attributions||[]){const credit=document.createElement("small");credit.textContent=a.provider;row.append(credit);}
+   group.append(row);
+  }
+  thread.append(group);
+ }catch{/* The other sources remain available. */}
+}
 async function showOsmPlaces(query,version,platformShops=[]){
  if(demoMode||!coords||!query)return;
  try{
@@ -403,14 +430,14 @@ async function search(text,aiQuery){
  try{
  const menuQuery=general?"":(/口渴|好渴|很渴|有點渴|超渴|渴了|嘴巴好乾|喉嚨好乾/.test(text)?"飲料":text.replace(/我要吃|我想吃|想吃|想喝|幫我訂|幫我找|我要|想找|搜尋|推薦|預算\s*\d+\s*元?/g," ").replace(/[，。！？,]/g," ").trim()).replace(/麥當勞|摩斯漢堡|星巴克/g," $& ");
  const menu=general?"fallback":await searchMenu(menuQuery,general,resolvedText);
- if(menu==="shown")return;
+ if(menu==="shown"){if(intent.query)showGooglePlaces(intent.query,placeVersion);return;}
   const data=generalData||await loadShops(coords);
   if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");
   lastShops=general?generalShops:rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,{...prefs,contextTerms:[]});
   if(!lastShops.length){
    const query=intent.query||intent.category||intent.brand||"餐廳";
    say("附近尚未找到符合「"+query+"」的營業店家資料。可以到地圖查看其他店家。");
-   if(!general){showMapsSearch(query);if(intent.query)showOsmPlaces(intent.query,placeVersion);}return;
+   if(!general){showMapsSearch(query);if(intent.query){showGooglePlaces(intent.query,placeVersion,true);showOsmPlaces(intent.query,placeVersion);}}return;
   }
   say((general?"依距離、評價與已知偏好推薦前三名。": "附近較符合需求的店家如下。")+"品項、成分與完整價格仍需確認。");
   const recent=prefs.records.find(r=>r.feedback);if(recent?.feedback.detail?.includes("甜"))say("上次回饋提到甜度，本次可優先選無糖或低糖。");
@@ -426,9 +453,9 @@ async function search(text,aiQuery){
    if(prefs.hard.length){const warn=document.createElement("p");warn.textContent="成分未驗證，請先確認過敏原與禁忌。";el.append(warn);}
    button("選這家",()=>{if(prefs.hard.length&&!window.confirm("請先確認店家餐點不含你的禁忌與過敏原。已確認？"))return;selected=s;say("選擇了 "+s.name+"，正在載入餐點。");draft();},el);thread.append(el);
   });
-  if(!general&&intent.query){showMapsSearch(intent.query);showOsmPlaces(intent.query,placeVersion,lastShops);}
+  if(!general&&intent.query){showMapsSearch(intent.query);showGooglePlaces(intent.query,placeVersion);showOsmPlaces(intent.query,placeVersion,lastShops);}
   thread.scrollTop=thread.scrollHeight;
- }catch{say("目前無法取得外送店家資料，請稍後重試。");if(!general&&intent.query){showMapsSearch(intent.query);showOsmPlaces(intent.query,placeVersion);}}
+ }catch{say("目前無法取得外送店家資料，請稍後重試。");if(!general&&intent.query){showMapsSearch(intent.query);showGooglePlaces(intent.query,placeVersion,true);showOsmPlaces(intent.query,placeVersion);}}
 }
 async function postOrder(path,body){
  const r=await fetch(path,{method:"POST",signal:AbortSignal.timeout(20000),headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});

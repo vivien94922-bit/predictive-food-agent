@@ -53,6 +53,10 @@ try{
   if(url.pathname==="/api/places")return route.fulfill({json:{status:"ok",items:priorityScenario&&!dessertScenario?[{
    name:"食鼎香排骨",address:"中壢區中華路",distanceKm:1.2,url:"https://www.openstreetmap.org/node/123"
   }]:[]}});
+  if(url.pathname==="/api/google-places")return route.fulfill({json:{status:"ok",items:dessertScenario===1?[{
+   name:"光禾雞蛋糕",address:"桃園市中壢區",distanceKm:0.8,openNow:true,delivery:false,takeout:true,
+   url:"https://maps.google.com/?cid=123",attributions:[]
+  }]:[]}});
   if(url.pathname==="/api/ai/status")return route.fulfill({json:{status:"not_configured"}});
   if(url.pathname==="/api/order/companion")return route.fulfill({json:{reply:null}});
   if(url.pathname==="/api/estimate")return route.fulfill({json:{estimate:null}});
@@ -149,6 +153,8 @@ try{
  await page.getByText(/附近尚未找到符合「雞蛋糕」/).waitFor();
  if(await page.locator("article.option").count())throw Error("沒有雞蛋糕時不可推薦其他甜點");
  await page.getByRole("link",{name:"在 Google 地圖搜尋「雞蛋糕」"}).waitFor();
+ await page.getByText(/光禾雞蛋糕 · 桃園市中壢區.*未提供外送/).waitFor();
+ await page.getByRole("link",{name:"查看 Google Maps"}).waitFor();
  dessertScenario=2;await page.reload();
  await page.locator("#context").filter({hasText:"Foodpanda 已連線"}).waitFor();
  await send("我想吃雞蛋糕");

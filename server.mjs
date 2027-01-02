@@ -15,6 +15,7 @@ import {parseRequest} from "./request.mjs";
 import {deploymentAccess,listenHost} from "./src/deployment-access.mjs";
 import {createCwaWeather} from "./src/cwa-weather.mjs";
 import {createOsmPlaces} from "./src/osm-places.mjs";
+import {createGooglePlaces} from "./src/google-places.mjs";
 import {createSyncStore,validSyncCode} from "./src/sync-store.mjs";
 const externalAiEnabled=()=>process.env.ENABLE_EXTERNAL_AI==="1";
 
@@ -41,6 +42,7 @@ export async function interpret(text, key=process.env.OPENAI_API_KEY) {
   }catch{return {...fallback,model:"local"};}
 }
 const files=new Map([["/","index.html"],["/styles.css","styles.css"],["/chat.js","chat.js"],["/request.mjs","request.mjs"],["/agent.mjs","agent.mjs"],["/agent-logic.mjs","agent-logic.mjs"]]);
+files.set("/privacy.html","privacy.html");
 files.set("/src/handoff.mjs","src/handoff.mjs");
 files.set("/src/alarm.mjs","src/alarm.mjs");
 files.set("/src/learning.mjs","src/learning.mjs");
@@ -55,6 +57,8 @@ files.set("/muse-chat.mjs","muse-chat.mjs");
 export function createApp({demoMode=false,demoClock=Date.now,nearby=fetchNearbyShops,interpretRequest=interpret,menuSearch=searchMenus,orders=createOrderService(),museQuotes=createMuseQuoteClient(),museSearch=createMuseQuoteClient({kind:"search"}),museCart=createMuseQuoteClient({kind:"cart"})}={}) {
  const cwaWeather=createCwaWeather();
  const osmPlaces=createOsmPlaces();
+ const googlePlaces=createGooglePlaces();
+ let googleDay="",googleCount=0;
  const syncStore=createSyncStore(),syncLimits=new Map();
   if(demoMode){
     // Ignore all real integration credentials in offline demo.
@@ -99,6 +103,15 @@ export function createApp({demoMode=false,demoClock=Date.now,nearby=fetchNearbyS
         const lat=Number(url.searchParams.get("lat")),lon=Number(url.searchParams.get("lon"));
         if(!url.searchParams.has("lat")||!url.searchParams.has("lon"))return send(400,{status:"invalid",items:[]});
         return send(200,demoMode?{status:"not_configured",items:[]}:await osmPlaces(lat,lon,url.searchParams.get("query")));
+      }
+      if(req.method==="GET"&&url.pathname==="/api/google-places"){
+        if(demoMode)return send(200,{status:"not_configured",items:[]});
+        const lat=Number(url.searchParams.get("lat")),lon=Number(url.searchParams.get("lon")),query=url.searchParams.get("query");
+        if(!url.searchParams.has("lat")||!url.searchParams.has("lon"))return send(400,{status:"invalid",items:[]});
+        if(!process.env.GOOGLE_MAPS_DEMO_KEY)return send(200,{status:"not_configured",items:[]});
+        const day=new Date().toISOString().slice(0,10);if(day!==googleDay){googleDay=day;googleCount=0;}
+        if(googleCount>=80)return send(200,{status:"limit",items:[]});
+        googleCount++;return send(200,await googlePlaces(lat,lon,query));
       }
       if(req.method==="POST"&&url.pathname==="/api/sync"){
         if(demoMode){req.resume();return send(403,{status:"disabled"});}
