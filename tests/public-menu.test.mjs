@@ -25,3 +25,24 @@ test("只回傳有引用來源的公開參考價",async()=>{
  })})});
  assert.deepEqual(result.items,[rows[0]]);
 });
+
+test("指定品項查詢只接受名稱與價格都有搜尋來源的結果",async()=>{
+ let prompt="";
+ const result=await lookupPublicMenu("測試店",{item:"紅茶",geminiKey:"test",key:"",request:async(_url,opts)=>{
+  prompt=JSON.parse(opts.body).contents[0].parts[0].text;
+  return {ok:true,json:async()=>({candidates:[{content:{parts:[{text:JSON.stringify([
+   {name:"紅茶",price:30},{name:"奶茶",price:50},{name:"紅茶大杯",price:99}
+  ])}]},groundingMetadata:{groundingChunks:[{web:{uri:"https://example.com/menu"}}],
+   groundingSupports:[{segment:{text:'"紅茶","price":30'},groundingChunkIndices:[0]},
+    {segment:{text:'"紅茶大杯","price":99'},groundingChunkIndices:[]}]}}]})};
+ }});
+ assert.match(prompt,/Foodpanda/);
+ assert.match(prompt,/Uber Eats/);
+ assert.deepEqual(result.items,[{name:"紅茶",price:30,source:"https://example.com/menu"}]);
+});
+
+test("指定品項搜尋失敗時回報原因",async()=>{
+ const result=await lookupPublicMenu("測試店",{item:"紅茶",geminiKey:"test",key:"",
+  request:async()=>({ok:false,status:429})});
+ assert.equal(result.status,"rate_limited");
+});

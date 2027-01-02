@@ -321,8 +321,10 @@ async function draft(){
  if(cancelled||!loading.open)return;
  loading.close();
  const labels=options.map(i=>i.name+" · NT$ "+i.price);
- let modelEstimate=null;
- if(!options.length)say("寶寶，目前沒有查到可用菜單。輸入想吃的品項後，我會先估算費用。");
+ let modelEstimate=null,publicPrice=null;
+ const selectedOption=value=>options.find(i=>i.name+" · NT$ "+i.price===value)||
+  (publicPrice?.name===value.trim()?publicPrice:null);
+ if(!options.length)say("寶寶，輸入品項後我會搜尋外送平台與公開菜單價格。");
  dialog("選擇餐點 · "+shop.name,[
   ...(options.length?[["item","推薦品項（"+basis+"）","","select",["",...new Set(labels)]]]:
    [["item","想吃的品項",""]]),
@@ -332,7 +334,7 @@ async function draft(){
   ["floor","樓層／房號（定位無法判斷，可選填）",floor],
   ["rememberFloor","記住此地址的樓層",false,"checkbox"]
  ],v=>{
-  const chosen=options.find(i=>i.name+" · NT$ "+i.price===v.item);
+  const chosen=selectedOption(v.item);
   const item=chosen?.name??v.item.trim();
   const estimate=estimateMealCost(item,Number(v.quantity),demoMode&&chosen?{unitLow:chosen.price,unitHigh:chosen.price,deliveryFee:30}:chosen?{unitLow:chosen.price,unitHigh:chosen.price,
    deliveryFee:estimateMealCost(item,1,modelEstimate).deliveryFee}:modelEstimate);
@@ -354,29 +356,68 @@ async function draft(){
  },(controls,form)=>{
   const output=document.createElement("p");output.setAttribute("role","status");form.append(output);
   const source=document.createElement("a");source.textContent="查看選擇品項的來源";source.target="_blank";source.rel="noopener noreferrer";
-  if(reference)form.append(source);
+  form.append(source);
+  const lookup=document.createElement("button"),results=document.createElement("div"),lookupStatus=document.createElement("p");
+  lookup.type="button";lookup.textContent="查詢公開價格";lookupStatus.setAttribute("role","status");
+  if(!options.length)form.append(lookup,lookupStatus,results);
   let timer,version=0;
   function renderEstimate(){
-   const chosen=options.find(i=>i.name+" · NT$ "+i.price===controls.item.value);
+   const chosen=selectedOption(controls.item.value);
    const item=chosen?.name||controls.item.value.trim();
    if(chosen?.source)source.href=chosen.source;else source.removeAttribute("href");
+   source.hidden=!chosen?.source;
    if(!item){output.textContent="選擇品項後顯示估算金額。";return;}
    const fee=demoMode?30:estimateMealCost(item,1,modelEstimate).deliveryFee;
    const cost=estimateMealCost(item,controls.quantity.value,chosen?{unitLow:chosen.price,unitHigh:chosen.price,deliveryFee:fee}:modelEstimate);
-   output.textContent="估算 NT$ "+cost.totalLow+"–"+cost.totalHigh+"，假設外送費 NT$ "+cost.deliveryFee+"。實際費用以平台結帳為準。";
+   output.textContent=(chosen?.source?"公開參考單價 NT$ "+chosen.price+"，外送供應未確認。":"")+
+    "估計含外送 NT$ "+cost.totalLow+"–"+cost.totalHigh+"，假設外送費 NT$ "+cost.deliveryFee+"。";
   }
+  async function searchPrice(item,current){
+   lookup.disabled=true;lookupStatus.textContent="正在搜尋外送平台與公開菜單…";
+   try{
+    const r=await fetch("/api/public-menu",{method:"POST",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({shop:shop.name,item}),signal:AbortSignal.timeout(95000)});
+    if(!r.ok)throw Error();
+    const data=await r.json();if(current!==version)return false;
+    results.replaceChildren();
+    const found=publicReferenceChoices(data.items);
+    lookupStatus.textContent=found.length?"找到公開參考價，請選擇符合尺寸的品項。":
+     ({not_configured:"尚未設定搜尋服務。",rate_limited:"搜尋額度暫時受限。",access_denied:"搜尋服務無法授權。"}[data.status]||"找不到有來源的價格，將顯示估價。");
+    for(const row of found){
+     const line=document.createElement("p"),pick=document.createElement("button"),link=document.createElement("a");
+     pick.type="button";pick.textContent=row.name+" · NT$ "+row.price;
+     link.href=row.source;link.target="_blank";link.rel="noopener noreferrer";link.textContent=" 來源";
+     pick.onclick=()=>{publicPrice=row;controls.item.value=row.name;reference=true;results.replaceChildren();
+      lookupStatus.textContent="已選公開參考價，外送可售及結帳價格請至平台確認。";renderEstimate();};
+     line.append(pick,link);results.append(line);
+    }
+    if(!found.length){
+     const link=document.createElement("a");link.href="https://www.google.com/search?q="+encodeURIComponent(shop.name+" "+item+" 菜單 價格");
+     link.target="_blank";link.rel="noopener noreferrer";link.textContent="自行搜尋公開價格";results.append(link);
+    }
+    return found.length>0;
+   }catch{if(current===version)lookupStatus.textContent="公開價格搜尋暫時無法使用。";return false;}
+   finally{lookup.disabled=false;}
+  }
+  lookup.onclick=()=>{const item=controls.item.value.trim();if(item&&!options.length){
+   clearTimeout(timer);publicPrice=null;reference=false;searchPrice(item,++version).then(renderEstimate);
+  }};
   const update=()=>{
-   modelEstimate=null;const current=++version;clearTimeout(timer);renderEstimate();
-   const chosen=options.find(i=>i.name+" · NT$ "+i.price===controls.item.value);
+   if(publicPrice&&controls.item.value.trim()!==publicPrice.name){publicPrice=null;reference=false;}
+   modelEstimate=null;const current=++version;clearTimeout(timer);results.replaceChildren();lookupStatus.textContent="";renderEstimate();
+   const chosen=selectedOption(controls.item.value);
    const item=chosen?.name||controls.item.value.trim();if(!item)return;
    timer=setTimeout(async()=>{
+    if(!options.length&&item.length>=2&&await searchPrice(item,current))return;
+    if(current!==version)return;
     try{
      const r=await fetch("/api/estimate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({shop:shop.name,item})});
      const data=await r.json();if(current===version){modelEstimate=data.estimate;renderEstimate();}
     }catch{}
-   },500);
+   },900);
   };
-  controls.item.addEventListener("input",update);controls.item.addEventListener("change",update);
+  controls.item.addEventListener("input",update);
+  if(controls.item.tagName==="SELECT")controls.item.addEventListener("change",update);
   controls.quantity.addEventListener("input",renderEstimate);update();
  });
 }

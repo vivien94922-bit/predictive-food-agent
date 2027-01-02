@@ -73,14 +73,20 @@ function extractJsonArray(text){
 export async function geminiPublicMenu(shop,options={}){
  // 移除平台內部店號（例如「麥當勞 (S338 中壢環中東店)」→「麥當勞（中壢環中東店）」），避免干擾公開菜單搜尋。
  const queryShop=String(shop||"").replace(/\s*[（(][A-Za-z0-9_-]+\s+([^）)]+)[）)]/g,"（$1）").trim();
- const result=await geminiContent("搜尋台灣店家「"+queryShop+"」公開菜單（連鎖品牌可查台灣官方公開參考價）。只列可找到來源的品項與新台幣參考價。"+
+ const item=typeof options.item==="string"?options.item.trim():"";
+ const scope=item?"查詢指定品項「"+item+"」的價格，搜尋 Foodpanda、Uber Eats 公開頁、品牌官網與公開菜單。保留單點、套餐、尺寸差異。":
+  "連鎖品牌可查台灣官方公開參考價。";
+ const result=await geminiContent("搜尋台灣店家「"+queryShop+"」公開菜單。"+scope+"只列可找到來源的品項與新台幣參考價。"+
   '只回傳 JSON 陣列，每項含 name、price（純數字），不要加額外說明文字。找不到價格回傳 []。不可宣稱為外送即時價。',{...options,grounded:true});
  const rows=extractJsonArray(result.text);
  if(!Array.isArray(rows))return {status:"no_results",items:[]};
  const chunks=result.grounding.groundingChunks||[],supports=result.grounding.groundingSupports||[];
  const items=rows.flatMap(row=>{
   if(typeof row.name!=="string"||!Number.isFinite(row.price)||row.price<=0)return [];
-  const support=supports.find(s=>s.segment?.text?.includes(row.name));
+  if(item&&!row.name.normalize("NFKC").toLowerCase().includes(item.normalize("NFKC").toLowerCase()))return [];
+  const support=supports.find(s=>s.segment?.text?.includes(row.name)&&(!item||
+   supports.some(p=>p.groundingChunkIndices?.some(i=>s.groundingChunkIndices?.includes(i))&&
+    new RegExp("(^|[^0-9])"+row.price+"([^0-9]|$)").test(p.segment?.text||""))));
   const source=support?.groundingChunkIndices?.map(i=>chunks[i]?.web?.uri).find(u=>typeof u==="string"&&u.startsWith("https://"));
   return source?[{name:row.name,price:row.price,source}]:[];
  }).slice(0,3);

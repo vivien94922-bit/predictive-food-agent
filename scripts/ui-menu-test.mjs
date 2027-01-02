@@ -21,8 +21,12 @@ try{
   }],sources:{foodpanda:"connected"}}});
   if(["/api/menu/search","/api/agent/plan"].includes(url.pathname))
    return route.fulfill({json:{status:"not_configured",items:[],sourceStatus:"not_configured",candidates:[]}});
-  if(url.pathname==="/api/public-menu")return route.fulfill({json:publicFound?{status:"found",
-   items:[{name:"測試蛋餅",price:50,source:"https://example.com/menu"}]}:{status:"no_results",items:[]}});
+  if(url.pathname==="/api/public-menu"){
+   const item=route.request().postDataJSON()?.item;
+   if(item==="海鮮丼")return route.fulfill({json:{status:"found",items:[{name:item,price:160,source:"https://example.com/seafood"}]}});
+   return route.fulfill({json:publicFound?{status:"found",
+    items:[{name:"測試蛋餅",price:50,source:"https://example.com/menu"}]}:{status:"no_results",items:[]}});
+  }
   if(url.pathname.startsWith("/api/muse-")&&url.pathname.endsWith("/config"))return route.fulfill({json:{enabled:false}});
   if(url.pathname==="/api/chat")return route.fulfill({json:{status:"not_configured"}});
   if(url.pathname==="/api/ai/status")return route.fulfill({json:{status:"not_configured"}});
@@ -66,6 +70,10 @@ try{
  publicFound=false;
  await page.getByRole("button",{name:"選這家"}).first().click();
  await page.getByLabel("想吃的品項").fill("海鮮丼");
+ await page.getByRole("button",{name:"海鮮丼 · NT$ 160"}).click();
+ await page.getByText("公開參考單價 NT$ 160",{exact:false}).waitFor();
+ if(await page.getByRole("link",{name:"查看選擇品項的來源"}).getAttribute("href")!=="https://example.com/seafood")
+  throw Error("公開價格來源未保留");
  await page.getByRole("status").filter({hasText:"假設外送費"}).waitFor();
  if(await page.getByLabel(/平台顯示的品項價格/).count())throw Error("不應要求輸入價格");
  const corrupt=await context.newPage();
