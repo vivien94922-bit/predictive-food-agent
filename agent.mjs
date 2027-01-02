@@ -7,7 +7,7 @@ import {menuSearchSuggestions} from "./agent-logic.mjs";
 import {verifiedShopChoices} from "./agent-logic.mjs";
 import {platformShopLink} from "./agent-logic.mjs";
 import {publicReferenceChoices} from "./agent-logic.mjs";
-import {demoOrderCommand,addDemoFeedback,feedbackPenalty} from "./agent-logic.mjs";
+import {demoOrderCommand,feedbackPenalty,mealFeedback,updateDemoPenalties,isDeliveredStatus,updateShopPreference,rebuildShopPreferences,compareShopPreference,mealPrompt,isSocialGreeting,orderProgressMessage,isGeneralRecommendation} from "./agent-logic.mjs";
 import {estimateMealCost} from "./agent-logic.mjs";
 import {buildMuseHandoff} from "./src/handoff.mjs";
 const thread=document.querySelector("#thread"),quick=document.querySelector("#quick"),input=document.querySelector("#input"),context=document.querySelector("#context");
@@ -35,27 +35,29 @@ let demoOrder=null,demoTimer=null;
 let liveShops=[],liveMenu=[],liveSuggestionRequest=0,foodFilter={};
 const watching=new Set();
 const aiHistory=[];
-const aiStatus=document.createElement("small");aiStatus.setAttribute("role","status");
-aiStatus.textContent="Gemini 待連線";document.querySelector("#compose").before(aiStatus);
-const aiRetry=document.createElement("button");aiRetry.type="button";aiRetry.textContent="重試 Gemini 連線";
-aiStatus.after(aiRetry);
+const connection=document.createElement("details");connection.className="connection-status";
+const connectionLabel=document.createElement("summary");connectionLabel.textContent="連線狀態";connection.append(connectionLabel);document.querySelector("#compose").after(connection);
+const aiStatus=document.createElement("small");aiStatus.setAttribute("role","status");aiStatus.textContent="Gemini 待連線";connection.append(aiStatus);
+const aiRetry=document.createElement("button");aiRetry.type="button";aiRetry.textContent="重試 Gemini 連線";connection.append(aiRetry);
 async function refreshAiStatus(){
  aiStatus.textContent="Gemini 連線檢查中…";aiRetry.disabled=true;
  try{
   const r=await fetch("/api/ai/status",{signal:AbortSignal.timeout(20000)});
   if(!r.ok)throw Error();
   const data=await r.json();
+  connection.dataset.state=data.status==="connected"?"connected":"offline";
   const labels={connected:"Gemini 已連線",not_configured:"伺服器未讀到 Gemini 金鑰，請在啟動視窗設定後重啟",
    access_denied:"Gemini 拒絕存取，請確認金鑰與模型權限",rate_limited:"Gemini 額度或速率受限",
    model_unavailable:"Gemini 模型無法使用",unavailable:"Gemini 連線失敗，請確認網路與模型"};
   aiStatus.textContent=(labels[data.status]||"Gemini 狀態未知")+(data.model?" · "+data.model:"");
- }catch{aiStatus.textContent="無法檢查 Gemini，請確認伺服器已重新啟動。";}
+ }catch{connection.dataset.state="offline";aiStatus.textContent="無法檢查 Gemini，請確認伺服器已重新啟動。";}
  finally{aiRetry.disabled=false;}
 }
 aiRetry.onclick=refreshAiStatus;if(demoMode){aiStatus.textContent="離線展示：本機規則，未使用 Gemini";aiRetry.hidden=true;}else refreshAiStatus();
 prefs.liked ||= [];prefs.disliked ||= [];prefs.closed ||= {};prefs.events ||= [];prefs.seen ||= {};
 const conversationLog=[];
 const save=()=>localStorage.setItem(storageKey,JSON.stringify(prefs));
+if(!prefs.shopPreferences){prefs.shopPreferences=rebuildShopPreferences(prefs.records);save();}
 if(prefs.times?.length===4){prefs.times.push("15:00");save();}
 if(prefs.times?.[0]==="08:00"&&!prefs.breakfastScheduleUpdated){
  prefs.times[0]="08:30";prefs.breakfastScheduleUpdated=true;save();
@@ -344,7 +346,7 @@ async function draft(){
    "\n估計含外送費 NT$ "+estimate.totalLow+"–"+estimate.totalHigh+"（假設外送費 NT$ "+estimate.deliveryFee+"，未含平台其他費用）\n地址："+details.address+"\n付款方式："+v.payment+
    (isTest?"\n此為測試資料，非平台即時價格與供應狀態。":reference?"\n此為公開參考價，外送供應與價格尚未確認。":"\n尚未送單，請先核對平台資料。")+
    "\n請至平台確認最終費用並完成訂購。");
-  demoOrder={shop:shop.name,item,price,deliveryFee:estimate.deliveryFee,quantity:Number(v.quantity),address:details.address,
+  demoOrder={shop:shop.name,channel:shop.channel,item,price,deliveryFee:estimate.deliveryFee,quantity:Number(v.quantity),address:details.address,
    payment:v.payment,category:(shop.cuisines||[])[0]||lastIntent.category||"",phase:"draft"};
   say("可以直接說「改兩份」，或按「確認模擬送出」。這是模擬流程，不會真的訂購或扣款。");
   choices([["確認模擬送出",()=>send("確認送出")],["重新選餐",()=>{demoOrder=null;draft();}],
@@ -475,40 +477,82 @@ async function track(id){
  try{const r=await fetch("/api/orders/"+encodeURIComponent(id));const o=await r.json();if(!r.ok)throw Error(o.error);
   const saved=prefs.records.find(x=>x.orderId===id);if(saved){saved.status=o.status;save();}
   say((o.mode==="simulation"?"模擬":"正式")+"訂單狀態："+o.status);
+  if(isDeliveredStatus(o.status))offerFeedback(saved);
  }catch(e){say("無法更新狀態："+e.message);}
 }
 function history(){
  if(!prefs.records.length){say("目前沒有訂單紀錄。");return;}
  say(prefs.records.map(r=>r.shop+" · "+r.item+" · "+r.status+(r.mode==="simulation"?"（模擬）":"")).join("\n"));
  const latest=prefs.records.find(r=>r.orderId);
- if(latest)choices([["更新最新訂單狀態",()=>track(latest.orderId)],["留下回饋",feedback]]);
+ if(latest)choices([["更新最新訂單狀態",()=>track(latest.orderId)],["留下回饋",()=>feedback(prefs.records[0])]]);
 }
-function feedback(orderId){const r=typeof orderId==="string"?prefs.records.find(x=>x.orderId===orderId):prefs.records[0];if(!r){say("目前沒有可回饋的請求。");return;}
- dialog("用餐回饋",[["rating","評分 1–5","5","number"],["detail","口味、份量與價格感受",""],["again","會再點嗎？是／否","是"]],v=>{if(!Number.isInteger(+v.rating)||+v.rating<1||+v.rating>5)throw Error("請輸入 1–5 星");Object.assign(r,learnFeedback(r,{...v,rating:+v.rating}));if(r.item)prefs.learningProfile=recordFeedback(prefs.learningProfile||{},r.item,{...v,rating:+v.rating});if(demoMode&&r.shop&&+v.rating<=2)prefs.demoPenalties=addDemoFeedback(prefs,r,false);save();say("已記錄回饋，下次推薦會參考。");});
+function feedback(record=prefs.records[0]){
+ if(typeof record==="string")record=prefs.records.find(r=>r.orderId===record);
+ if(!record){say("目前沒有可回饋的請求。");return;}
+ if(document.querySelector(".meal-feedback"))return;
+ const d=document.createElement("dialog"),form=document.createElement("form");
+ d.className="meal-feedback";d.setAttribute("aria-labelledby","feedback-title");
+ const title=document.createElement("h2");title.id="feedback-title";
+ const subtitle=document.createElement("p");subtitle.className="feedback-subtitle";
+ subtitle.textContent=[record.shop,record.item].filter(Boolean).join(" · ");
+ const ratingStep=document.createElement("fieldset"),legend=document.createElement("legend");
+ legend.textContent="寶寶，這次食物美味幾顆星？";ratingStep.append(legend);
+ const stars=document.createElement("div");stars.className="feedback-stars";ratingStep.append(stars);
+ const status=document.createElement("p");status.className="feedback-rating";status.setAttribute("aria-live","polite");
+ const descriptions=["很不美味","有待改善","普通","好吃","非常美味"];
+ let rating=record.feedback?.rating||0,step=1;
+ const labels=[];
+ const paint=n=>{
+  labels.forEach((label,i)=>label.classList.toggle("lit",i<n));
+  status.textContent=n?n+" / 5 · "+descriptions[n-1]:"請選擇 1 至 5 顆星";
+ };
+ for(let n=1;n<=5;n++){
+  const label=document.createElement("label"),radio=document.createElement("input"),star=document.createElement("span");
+  label.className="feedback-star";radio.type="radio";radio.name="rating";radio.value=String(n);
+  radio.setAttribute("aria-label",n+" 顆星");radio.checked=rating===n;
+  star.textContent="★";star.setAttribute("aria-hidden","true");label.append(radio,star);stars.append(label);labels.push(label);
+  radio.onchange=()=>{rating=n;paint(n);next.disabled=false;};
+  label.onmouseenter=()=>paint(n);label.onmouseleave=()=>paint(rating);
+ }
+ ratingStep.append(status);
+ const detailStep=document.createElement("div");detailStep.className="feedback-detail";detailStep.hidden=true;
+ const detailLabel=document.createElement("label"),detail=document.createElement("textarea");
+ detailLabel.textContent="寶寶，有什麼需要改善的嗎？";detail.placeholder="例如口味太鹹、份量不足（選填）";
+ detail.maxLength=500;detail.rows=4;detail.value=record.feedback?.detail||"";detailLabel.append(detail);detailStep.append(detailLabel);
+ const actions=document.createElement("div");actions.className="feedback-actions";
+ const next=document.createElement("button");next.type="submit";next.textContent="下一步";next.disabled=!rating;
+ const back=document.createElement("button");back.type="button";back.textContent="返回評分";back.hidden=true;
+ const cancel=document.createElement("button");cancel.type="button";cancel.textContent="取消";cancel.onclick=()=>d.close();
+ const showStep=n=>{
+  step=n;ratingStep.hidden=n!==1;detailStep.hidden=n!==2;back.hidden=n!==2;
+  title.textContent=n===1?"餐點美味評分":"改善建議";next.textContent=n===1?"下一步":"送出回饋";
+  if(n===2)detail.focus();else labels[Math.max(0,rating-1)]?.querySelector("input").focus();
+ };
+ back.onclick=()=>showStep(1);
+ actions.append(next,back,cancel);form.append(ratingStep,detailStep,actions);
+ d.append(title,subtitle,form);title.textContent="餐點美味評分";paint(rating);
+ form.onsubmit=e=>{
+  e.preventDefault();
+  if(step===1){if(rating)showStep(2);return;}
+  const result=mealFeedback(rating,detail.value),previous=record.feedback?.rating;
+  if(record.mode==="simulation")prefs.demoPenalties=updateDemoPenalties(prefs.demoPenalties,record,previous,result.rating);
+  prefs.shopPreferences=updateShopPreference(prefs.shopPreferences,record,previous,result.rating);
+  Object.assign(record,learnFeedback(record,result));
+  if(!previous&&record.item)prefs.learningProfile=recordFeedback(prefs.learningProfile||{},record.item,result);
+  if(demoOrder?.feedbackRecord===record)demoOrder.phase="done";
+  save();d.close();choices([]);say("已記錄你的用餐回饋。");
+ };
+ d.onclose=()=>d.remove();document.body.append(d);d.showModal();
 }
-function orderSay(text,stage){
- say(text);
- const bubble=thread.lastElementChild;
- fetch("/api/order/companion",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({stage})})
-  .then(r=>r.ok?r.json():null).then(data=>{
-   if(data?.reply&&bubble?.isConnected)bubble.textContent=data.reply+" "+text;
-  }).catch(()=>{});
+function offerFeedback(record){
+ if(!record||record.feedback||record.feedbackOffered)return;
+ record.feedbackOffered=true;save();
+ choices([["評分餐點",()=>feedback(record)]]);
+ if(!document.hidden&&!document.querySelector("dialog[open]"))feedback(record);
 }
+function orderSay(text,stage){say(text);}
 function handleDemoMessage(text){
  if(!demoOrder)return false;
- if(demoOrder.phase==="feedback"){
-  const negative=/不滿意|不喜歡|不好吃|太辣|不太好/.test(text);
-  const positive=!negative&&/滿意|好吃|喜歡/.test(text);
-  if(!negative&&!positive)return false;
-  const satisfied=positive;
-  prefs.demoPenalties=addDemoFeedback(prefs,demoOrder,satisfied);
-  prefs.learningProfile=recordFeedback(prefs.learningProfile||{},demoOrder.item,{rating:satisfied?5:1,again:satisfied?"是":"否"});
-  prefs.records.unshift({shop:demoOrder.shop,item:demoOrder.item,mode:"simulation",status:"模擬已送達",
-   feedback:{rating:satisfied?5:1,again:satisfied?"是":"否"}});
-  save();demoOrder.phase="done";
-  orderSay(satisfied?"已記錄模擬用餐回饋，下次會參考你的喜好。":"已記錄不滿意，這家店、品項及已知料理類別的下次推薦分數會降低。","feedback");
-  choices([]);return true;
- }
  if(demoOrder.phase!=="draft")return false;
  const command=demoOrderCommand(text);
  if(!command){
@@ -534,8 +578,8 @@ function handleDemoMessage(text){
    const status=states[index++];
    if(status==="已送達"){
     clearInterval(demoTimer);order.phase="feedback";
-    orderSay("餐點到了！這是模擬送達。寶寶，這次用餐滿意嗎？","delivered");
-    choices([["滿意",()=>send("滿意")],["不滿意",()=>send("不滿意")]]);
+    const record={shop:order.shop,channel:order.channel,item:order.item,category:order.category,mode:"simulation",status:"模擬已送達"};
+    order.feedbackRecord=record;prefs.records.unshift(record);save();orderSay("餐點已模擬送達。","delivered");offerFeedback(record);
    }else orderSay("模擬訂單狀態："+status+"。","tracking");
   },4000);
   return true;
@@ -545,6 +589,7 @@ function handleDemoMessage(text){
 async function send(text){say(text,true);if(handleDemoMessage(text))return;if(/行事曆|住家/.test(text))return contextSettings();if(/設定/.test(text))return settings();if(/訂單|請求紀錄/.test(text))return history();if(/回饋|評價/.test(text))return feedback();if(/已用餐|已經用餐|吃過|已吃/.test(text)){prefs.closed[mealKey()]=true;delete prefs.pending;save();choices([]);say("已記錄這餐用過餐，這餐不再提醒。");return;}
  if(/不要了|拒絕/.test(text)){say("好的，先不找餐。未確認用餐前仍會依設定提醒。");return;}
  if(/確認|下單/.test(text)&&selected)return draft();
+ if(isSocialGreeting(text)){say(mealGreeting(new Date()));return;}
  if(/^[123一二三]$/.test(text.trim())&&lastShops.length){const i={"1":0,"2":1,"3":2,"一":0,"二":1,"三":2}[text.trim()];if(lastShops[i]){if(prefs.hard.length&&!window.confirm("請先確認品項不含你的禁忌與過敏原。已確認？"))return;selected=lastShops[i];return draft();}}
  try{
   const response=await fetch("/api/chat",{method:"POST",signal:AbortSignal.timeout(20000),headers:{"Content-Type":"application/json"},
@@ -554,13 +599,12 @@ async function send(text){say(text,true);if(handleDemoMessage(text))return;if(/�
    aiStatus.textContent="Gemini 已連線";
    aiHistory.push({role:"user",text},{role:"assistant",text:result.reply});
    if(aiHistory.length>12)aiHistory.splice(0,aiHistory.length-12);
-   say("Gemini · "+result.reply);
-   if(result.kind!=="food")return;
+   if(result.kind!=="food"){say(result.reply);return;}
    return await search(result.query?text:"推薦",result.query||"");
   }
   aiStatus.textContent=result.status==="not_configured"?"Gemini 尚未設定金鑰，使用本機規則":"Gemini 暫時無法使用，使用本機規則";
  }catch{aiStatus.textContent="Gemini 連線失敗，使用本機規則";}
- await search(text);
+ await search(isGeneralRecommendation(text)?"推薦":text);
 }
 document.querySelector("#compose").onsubmit=e=>{e.preventDefault();const t=input.value.trim();if(t){input.value="";send(t);}};
 document.querySelector("#voice").onclick=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){say("此瀏覽器不支援語音輸入，請使用文字。");return;}const r=new R();r.lang="zh-TW";r.onresult=e=>{input.value=e.results[0][0].transcript;input.focus();};r.onerror=()=>say("語音輸入無法使用，請改用文字。");r.start();};
@@ -590,27 +634,29 @@ function check(){
  if(!decision)return;
  if(decision.type==="social"||decision.type==="busy"){
   prefs.seen[decision.key]=true;save();say(decision.message);
-  choices([["幫我推薦",()=>send("推薦")],["謝謝關心",()=>choices([])]]);return;
+  choices([["幫我推薦",()=>send("推薦")],["謝謝關心",()=>choices([])]]);return true;
  }
  prefs.pending={key:decision.key,index:decision.index};
  prefs.lastRemindedAt={...(prefs.lastRemindedAt||{}),[decision.key]:now.toISOString()};
  prefs.reminderCounts={...(prefs.reminderCounts||{}),[decision.key]:(prefs.reminderCounts?.[decision.key]||0)+1};
  save();
  const suggestion=liveFoodSuggestions(liveShops,liveMenu,{...prefs,contextTerms:mealRecommendationContext(now,prefs.times,weather.includes("雨")).terms})[0];
- const guess=suggestion?"附近「"+suggestion.shop+"」的"+suggestion.label:"附近目前營業的餐點";
- say(decision.message+" 我猜你可能想吃"+guess+"，要幫你找嗎？");
+ say(mealPrompt(decision.index,{suggestion,rainAtHome:decision.context==="下雨且在家"}));
  choices([["要",()=>send("推薦")],["我已經用餐過",()=>{prefs.closed[decision.key]=true;delete prefs.pending;save();choices([]);say("已記錄這餐用過餐，這餐不再提醒。");}],
-  ["稍後再問",()=>{prefs.snoozeUntil={...(prefs.snoozeUntil||{}),[decision.key]:new Date(Date.now()+1800000).toISOString()};save();say("好的，30 分鐘後再提醒。");choices([]);}],["行事曆／住家",contextSettings]]);
+  ["稍後再問",()=>{prefs.snoozeUntil={...(prefs.snoozeUntil||{}),[decision.key]:new Date(Date.now()+1800000).toISOString()};save();say("好的，30 分鐘後再提醒。");choices([]);} ],["行事曆／住家",contextSettings]]);
+ return true;
 }
 const greetingNow=new Date();
 const greetingTime=String(greetingNow.getHours()).padStart(2,"0")+":"+String(greetingNow.getMinutes()).padStart(2,"0");
-say(mealGreeting(greetingNow,Boolean(prefs.closed[mealWindow(greetingNow,prefs.times)?.key]),!prefs.active));
+const initialReminder=new URLSearchParams(location.search).has("quote")?false:check();
+if(!initialReminder&&!new URLSearchParams(location.search).has("quote"))say(mealGreeting(greetingNow));
 
 const greetingActions={
  recommend:()=>send("推薦"),
  decline:()=>{say("好的寶寶，先休息一下，有想吃的再跟我說喔。");choices([["推薦前三名",()=>send("推薦")],["飲食設定",settings],["行事曆／住家",contextSettings],["訂餐請求",history]]);}
 };
-if(prefs.active&&!prefs.closed[mealWindow(greetingNow,prefs.times)?.key]){
+if(initialReminder){}
+else if(prefs.active&&!prefs.closed[mealWindow(greetingNow,prefs.times)?.key]){
  choices(greetingChoices().map(({label,action})=>[label,greetingActions[action]]));
 }else{
  choices([["推薦前三名",()=>send("推薦")],["飲食設定",settings],["行事曆／住家",contextSettings],["訂餐請求",history]]);
@@ -663,7 +709,8 @@ async function refreshLiveSuggestions(location,data){
 }
 
 function watchOrder(id,initial){
- if(watching.has(id))return;watching.add(id);
+ if(watching.has(id))return;
+ if(isDeliveredStatus(initial)){offerFeedback(prefs.records.find(r=>r.orderId===id));return;}watching.add(id);
  let last=initial;
  const timer=setInterval(async()=>{
   try{
@@ -673,7 +720,7 @@ function watchOrder(id,initial){
     say((o.mode==="simulation"?"模擬":"正式")+"訂單更新："+o.status);}
    if(/送達|完成|取消|失敗|delivered|cancelled|failed/i.test(o.status)){
     clearInterval(timer);watching.delete(id);
-    if(demoMode&&/送達|delivered/.test(o.status)){say("模擬餐點已送達，請留下用餐回饋。");choices([["留下回饋",()=>feedback(id)],["再次推薦",()=>send("推薦")]]);}
+    if(isDeliveredStatus(o.status))offerFeedback(prefs.records.find(r=>r.orderId===id));
    }
   }catch{/* 下一次輪詢再嘗試 */}
  },5000);
@@ -692,8 +739,9 @@ async function searchMenu(query,popular,text){
   if(data.status!=="connected"){say("目前尚未連接平台菜單與銷量資料，先顯示附近店家。");return "fallback";}
   if(data.items.some(i=>i.dataSource==="test"))say("目前顯示測試菜單，價格與供應並非即時資料；只能進行模擬訂購。");
   if(!data.items.length){say(popular?"平台尚無可驗證的熱門排行資料。":"沒有符合關鍵字及限制的品項。");return "fallback";}
-  data.items.sort((a,b)=>feedbackPenalty(prefs.demoPenalties,[a.shop,a.name,...(a.tags||[])])-
-   feedbackPenalty(prefs.demoPenalties,[b.shop,b.name,...(b.tags||[])])+
+  data.items.sort((a,b)=>compareShopPreference({name:a.shop,channel:a.channel,distanceKm:a.distanceKm},
+   {name:b.shop,channel:b.channel,distanceKm:b.distanceKm},prefs.shopPreferences)||
+   feedbackPenalty(prefs.demoPenalties,[a.shop,a.name,...(a.tags||[])])-feedbackPenalty(prefs.demoPenalties,[b.shop,b.name,...(b.tags||[])])+
    ((prefs.learningProfile?.weights?.[b.name]||0)-(prefs.learningProfile?.weights?.[a.name]||0)));
   renderMenuChoices(data.items);
   say(demoMode?"以下是展示用餐點，依距離與飲食偏好排序，並非真實熱門排行。":popular?"依有來源的統計資料列出品項；測試資料不代表真實銷量。":"找到以下品項，參考距離與飲食偏好。");
@@ -757,7 +805,7 @@ function presentQuote(q,mode){
   let submitting=false;
   choices([["確認"+(mode==="simulation"?"模擬":"正式")+"訂購",async()=>{
    if(!window.confirm("確認以上品項、總額、地址與付款方式？"+(mode==="simulation"?" 此為測試，不會扣款。":" 將送出正式訂單。")))return;
-   if(submitting)return;submitting=true;choices([]);
+   if(submitting)return;submitting=true;choices([]);say(orderProgressMessage(mode));
    try{
     const order=await postOrder("/api/orders",{quoteId:q.id,confirmed:true});
     if(!prefs.records.some(r=>r.orderId===order.id))prefs.records.unshift({...order,orderId:order.id});save();

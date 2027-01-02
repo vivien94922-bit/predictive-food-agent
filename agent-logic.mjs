@@ -1,3 +1,6 @@
+export function isGeneralRecommendation(text){
+ return /^(推薦|推薦一下|推薦前三名|幫我推薦|幫我推薦一下|找餐點|想吃什麼|想吃甚麼|吃什麼|吃甚麼|幫我找附近餐點|今天吃什麼|想吃飯|晚餐|午餐|正常用餐時間|肚子餓了|我肚子餓了|我餓了|幫我訂餐|要幫我訂餐|幫我找餐|要|好啊)[？?。！!\s]*$/.test(text.trim());
+}
 export function intentOf(text){
  const budget=text.match(/(?:預算|不超過|上限)\s*(\d{2,4})/)||text.match(/(\d{2,4})\s*元/);
  const categories=[
@@ -59,7 +62,7 @@ export function rankNearby(shops,intent,budget=200,records=[],preferences={}){
  const terms=intent.query?[intent.query]:(categoryTerms[intent.category]||[]);
  const excluded=[...(preferences.hard||[]),...(preferences.disliked||[])].filter(Boolean);
  const liked=(preferences.liked||[]).filter(Boolean);
- return shops.filter(s=>s.isDeliveryAvailable&&!s.isTemporaryClosed)
+ const eligible=shops.filter(s=>s.isDeliveryAvailable&&!s.isTemporaryClosed)
  .filter(s=>!intent.brand||s.name.includes(intent.brand))
  .filter(s=>!excluded.some(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)))
  .filter(s=>!terms.length||terms.some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase())))
