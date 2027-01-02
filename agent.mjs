@@ -156,7 +156,8 @@ async function showGooglePlaces(query,version,showNotice=false){
   const title=document.createElement("strong");title.textContent="Google Maps · 附近店家";group.append(title);
   for(const p of data.items){
    const row=document.createElement("div");row.className="shop-links";
-   const text=document.createElement("span");text.textContent=[p.name,p.address,p.distanceKm+" km",p.matchBasis==="place_type"?"店家類型符合，品項請確認":"",
+   const text=document.createElement("span");text.textContent=[p.name,p.address,p.distanceKm+" km",p.matchBasis==="place_type"?"店家類型符合，品項請確認":
+    p.matchBasis==="search_result"?"Google 搜尋相關，是否販售此品項尚未確認":"品項供應請確認",
     p.openNow===true?"營業中":p.openNow===false?"目前未營業":"營業時間未知",
     p.delivery===true?"提供外送":p.delivery===false?"未提供外送":"外送資訊未知",
     p.takeout===true?"可外帶":""].filter(Boolean).join(" · ");row.append(text);

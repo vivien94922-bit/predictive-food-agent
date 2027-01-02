@@ -9,6 +9,15 @@ export function distinctShops(items,nameOf=x=>x.name,limit=3){
   seen.add(name);return true;
  }).slice(0,limit);
 }
+function requestedFood(text){
+ const match=String(text).trim().match(/^(?:我)?(?:現在|今天)?(?:想要吃|想要喝|想吃|想喝|要吃|要喝|想找|幫我找)([^，,。！!？?\s]{2,30})/u);
+ if(!match)return "";
+ let food=match[1].replace(/(?:預算|不超過|上限|不要|不加|不吃).*$/u,"");
+ food=food.replace(/^(?:(?:附近(?:的)?|好吃的|好喝的|一些|一點|一[碗份杯個條串盒]))+/u,"");
+ if(food.length<2||/^(甜點|甜品|飲料|早餐|午餐|晚餐|宵夜|點心|餐點|附近餐點|咖哩|咖喱|火鍋|什麼|甚麼|東西)$/.test(food)||
+  /附近有|什麼|甚麼|推薦|好吃的$/.test(food))return "";
+ return food;
+}
 export function intentOf(text){
  const budget=text.match(/(?:預算|不超過|上限)\s*(\d{2,4})/)||text.match(/(\d{2,4})\s*元/);
  const categories=[
@@ -30,6 +39,9 @@ export function intentOf(text){
  if(dessert&&!brand&&!riceDish)result.query=dessert[0];
  const specificDish=text.match(/牛肉麵|酸辣粉|義大利麵|雞肉飯|咖哩飯|咖喱飯|水餃|鍋貼|壽司/);
  if(specificDish&&!brand&&!riceDish&&!dessert)result.query=specificDish[0];
+ const requested=requestedFood(text);
+ if(requested&&!brand)result.query=requested;
+ if(requested&&brand&&requested.startsWith(brand)&&requested.length>brand.length+1)result.query=requested.slice(brand.length);
  if(!category&&!brand){
   const match=text.trim().match(/^(?:我)?(?:現在)?(?:想吃|想喝|想找|幫我找|找)([\p{L}\p{N}]{2,20})(?:[，,。！!]|$)/u);
   if(match&&!/^(東西|什麼|甚麼|點東西|附近餐點|飯)$/.test(match[1]))result.query=match[1];

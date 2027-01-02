@@ -57,13 +57,14 @@ export function normalizeMenuItems(items,channel){
  return {status,items:valid,invalid,invalidCount:invalid.length};
 }
 
-export function selectMenuItems(items,{query="",budget=200,hard=[],disliked=[],liked=[],popular=false}={}){
+export function selectMenuItems(items,{query="",itemQuery="",budget=200,hard=[],disliked=[],liked=[],popular=false}={}){
  const terms=query.toLowerCase().trim().split(/\s+/).filter(Boolean);
  const excluded=stringList([...hard,...disliked]).map(t=>t.toLowerCase());
  const preferred=stringList(liked).map(t=>t.toLowerCase());
  const valid=normalizeMenuItems(items).items
   .filter(i=>i.price<=budget&&i.available===true)
   .filter(i=>!terms.length||terms.every(t=>[i.name,i.shop,i.description||"",...i.tags].join(" ").toLowerCase().includes(t)))
+  .filter(i=>!itemQuery||[i.name,i.description||"",...i.tags].join(" ").toLowerCase().includes(itemQuery.toLowerCase()))
   .filter(i=>!excluded.some(t=>[i.name,i.description||"",...i.tags,...i.ingredients,...i.allergens].join(" ").toLowerCase().includes(t)));
  if(popular){
   const groups=new Map();

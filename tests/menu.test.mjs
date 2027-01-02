@@ -7,6 +7,12 @@ test("keyword results match item and shop, exclude restrictions and sort by dist
  assert.deepEqual(selectMenuItems(items,{query:"麥當勞 小薯"}).map(x=>x.name),["小薯"]);
  assert.equal(selectMenuItems(items,{query:"薯",hard:["小薯"]})[0].name,"大薯");
 });
+
+test("餐點查詢比對菜單內容而非店名",()=>{
+ const rows=[{...item,name:"原味雞蛋糕",shop:"阿明小吃",tags:[]},
+  {...item,name:"薯條",shop:"雞蛋糕專賣店",tags:[]}];
+ assert.deepEqual(selectMenuItems(rows,{query:"雞蛋糕",itemQuery:"雞蛋糕"}).map(x=>x.shop),["阿明小吃"]);
+});
 test("popular ranking requires comparable sourced metrics",()=>{
  const items=[1,2,3,4].map(n=>({...item,name:"薯"+n,orderCount:n}));
  items.push({...item,name:"未知",orderCount:null});

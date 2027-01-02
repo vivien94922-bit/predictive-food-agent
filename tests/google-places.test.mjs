@@ -20,12 +20,21 @@ test("冰淇淋店名不必含冰淇淋，依具體店家類型比對",()=>{
   place("丸冰 maru's ice",24.951,121.24,{types:["ice_cream_shop"]}),
   place("甜緣豆花",24.95,121.24,{types:["dessert_shop"]})];
  const items=normalizeGooglePlaces(rows,24.95,121.24,"冰淇淋");
- assert.deepEqual(items.map(p=>p.name),["天下奇冰中原創始店","丸冰 maru's ice"]);
+ assert.deepEqual(items.map(p=>p.name),["天下奇冰中原創始店","丸冰 maru's ice","甜緣豆花"]);
  assert.equal(items[0].matchBasis,"place_type");
+ assert.equal(items[2].matchBasis,"search_result");
  const shops=[{name:"天下奇冰",cuisines:["冰品飲料店"],isDeliveryAvailable:true},
   {name:"熊豆花",cuisines:["甜點"],isDeliveryAvailable:true}];
  assert.equal(shopMatchStrength(shops[0],"冰淇淋"),2);
  assert.deepEqual(rankNearby(shops,intentOf("我想吃冰淇淋")).map(s=>s.name),["天下奇冰"]);
+});
+
+test("Google 以餐點搜尋不同店名，保留未確認供應的餐飲候選",()=>{
+ const rows=[place("阿明小吃",24.95,121.24,{types:["restaurant","food"]}),
+  place("草莓蛋糕工作室",24.95,121.241,{types:["bakery"]}),
+  place("街角寵物店",24.95,121.24,{types:["pet_store"]})];
+ const found=normalizeGooglePlaces(rows,24.95,121.24,"草莓蛋糕");
+ assert.deepEqual(found.map(p=>[p.name,p.matchBasis]),[["草莓蛋糕工作室","name"],["阿明小吃","search_result"]]);
 });
 test("Google 錯誤只回傳安全的分類，不洩漏金鑰或原始訊息",async()=>{
  const body={error:{message:"secret",details:[{reason:"API_KEY_INVALID"}]}};
