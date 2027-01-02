@@ -23,6 +23,10 @@ export function intentOf(text){
  const category=categories.find(([,re])=>re.test(text))?.[0]||"";
  const brand=["麥當勞","摩斯漢堡","星巴克","清心福全","五十嵐","迷客夏","可不可","得正","龜記","八方雲集","爭鮮"].find(b=>text.includes(b))||"";
  const result={category,brand,budget:budget?Number(budget[1]):null};
+ const riceDish=text.match(/(排骨|雞腿|雞肉|滷肉|控肉|燒肉|炸雞|豬排)(飯|便當|餐盒)/);
+ if(riceDish&&!brand)result.query=riceDish[0];
+ const specificDish=text.match(/牛肉麵|酸辣粉|義大利麵|雞肉飯|咖哩飯|咖喱飯|水餃|鍋貼|壽司/);
+ if(specificDish&&!brand&&!riceDish)result.query=specificDish[0];
  if(!category&&!brand){
   const match=text.trim().match(/^(?:我)?(?:現在)?(?:想吃|想喝|想找|幫我找|找)([\p{L}\p{N}]{2,20})(?:[，,。！!]|$)/u);
   if(match&&!/^(東西|什麼|甚麼|點東西|附近餐點|飯)$/.test(match[1]))result.query=match[1];
@@ -30,6 +34,24 @@ export function intentOf(text){
  return result;
 }
 const categoryTerms={"甜點":["甜點","甜品","蛋糕","烘焙","冰品","冰淇淋","dessert","bakery"],"咖哩":["咖哩","咖喱","印度料理","日式咖哩","curry"],"飲料":["飲料","茶","咖啡","甜品","果汁","手搖"],"早餐":["早餐","早午餐","漢堡","三明治"],"火鍋":["火鍋","鍋物"],"麵":["麵","中式","日式","拉麵"],"飯":["飯","便當","中式","日式"]};
+export function shopMatchStrength(shop,query){
+ const haystack=[shop.name,...(shop.cuisines||[])].join(" ").toLowerCase();
+ const term=String(query||"").trim().toLowerCase();
+ if(!term)return 0;
+ if(haystack.includes(term))return 3;
+ const rice=term.match(/^(排骨|雞腿|雞肉|滷肉|控肉|燒肉|炸雞|豬排)(飯|便當|餐盒)$/);
+ if(rice){
+  if(haystack.includes(rice[1]))return 2;
+  if(/便當|餐盒|飯盒|自助餐|快餐/.test(haystack)&&!/甜點|甜品|咖啡|飲料|麵店/.test(haystack))return 1;
+ }
+ return 0;
+}
+export function mapsSearchUrl(query,area=""){
+ const url=new URL("https://www.google.com/maps/search/");
+ url.searchParams.set("api","1");
+ url.searchParams.set("query",[String(query||"餐廳").slice(0,100),String(area||"").slice(0,30)].filter(Boolean).join(" "));
+ return url.href;
+}
 export function mealRecommendationContext(now,times=["08:30","12:00","18:00","22:00","15:00"],rain=false){
  const labels=["早餐","午餐","晚餐","宵夜","點心"];
  const terms=[["早餐","早午餐","吐司","三明治","飯糰"],["飯","便當","麵","咖哩","中式","日式"],
@@ -73,16 +95,18 @@ export function rankNearby(shops,intent,budget=200,records=[],preferences={}){
  const eligible=shops.filter(s=>s.isDeliveryAvailable&&!s.isTemporaryClosed)
  .filter(s=>!intent.brand||s.name.includes(intent.brand))
  .filter(s=>!excluded.some(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)))
- .filter(s=>!terms.length||terms.some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase())))
+ .filter(s=>!terms.length||(intent.query?shopMatchStrength(s,intent.query)>0:terms.some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase()))))
  .filter(s=>s.minOrderAmount==null||s.minOrderAmount+(s.deliveryFee||0)<=budget)
  .map(s=>({shop:s,score:-(preferences.disliked||[]).filter(t=>t&&[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*3+liked.filter(t=>[s.name,...(s.cuisines||[])].join(" ").includes(t)).length*2+(s.rating??0)*2-(s.distanceKm??10)*1.5-(s.deliveryFee??30)/25-2*feedbackPenalty(preferences.demoPenalties,[s.name,...(s.cuisines||[])]) + (preferences.shopPreferences?0:records.filter(r=>r.shop===s.name&&r.feedback).reduce((n,r)=>n+(r.feedback.rating<=2?-3:1),0))}));
  const matchesContext=s=>(preferences.contextTerms||[]).some(t=>[s.name,...(s.cuisines||[])].join(" ").toLowerCase().includes(t.toLowerCase()));
  const ranked=eligible
  .map(entry=>({...entry,score:entry.score+shopPreferenceScore(preferences.shopPreferences,entry.shop.name,entry.shop.channel)}))
- .sort((a,b)=>(preferences.shopPreferences?compareShopPreference(a.shop,b.shop,preferences.shopPreferences):0)||
+ .sort((a,b)=>(intent.query?shopMatchStrength(b.shop,intent.query)-shopMatchStrength(a.shop,intent.query):0)||
+  (preferences.shopPreferences?compareShopPreference(a.shop,b.shop,preferences.shopPreferences):0)||
   (preferences.contextTerms?.length?Number(matchesContext(b.shop))-Number(matchesContext(a.shop)):0)||
   (preferences.nearestFirst?((a.shop.distanceKm??Infinity)-(b.shop.distanceKm??Infinity)||b.score-a.score):b.score-a.score)).map(x=>x.shop);
- return distinctShops(ranked);
+ const hasSpecific=intent.query&&ranked.some(s=>shopMatchStrength(s,intent.query)>=2);
+ return distinctShops(hasSpecific?ranked.filter(s=>shopMatchStrength(s,intent.query)>=2):ranked);
 }
 export function makeRequest(draft,confirmed){
  if(!confirmed||!draft.shop||!draft.item||!draft.address||!draft.payment||!Number.isFinite(draft.total)||draft.total<=0)throw Error("請完成確認資料");

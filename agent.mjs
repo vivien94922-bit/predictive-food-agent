@@ -2,6 +2,10 @@ import {liveFoodSuggestions,describeWeather,mealRecommendationContext} from "./a
 import {evaluateAlarm,classifyEvent} from "./src/alarm.mjs";
 import {recordFeedback} from "./src/learning.mjs";
 import {orderSteps,orderStatusProgress,orderIconPaths} from "./src/order-progress.mjs";
+import {nutritionReferences,nutritionSource} from "./src/nutrition.mjs";
+import {readChatHistory,writeChatHistory} from "./src/chat-history.mjs";
+import {createSyncClient} from "./src/sync-client.mjs";
+import {mapsSearchUrl,shopMatchStrength} from "./agent-logic.mjs";
 import {createMuseChatFlow} from "./muse-chat.mjs";
 import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,greetingChoices,validateSettings,mealTimeOptions,foodChoiceOptions,simulationMenuOptions,formatDeliveryAddress} from "./agent-logic.mjs";
 import {menuSearchSuggestions} from "./agent-logic.mjs";
@@ -19,6 +23,8 @@ const thread=document.querySelector("#thread"),quick=document.querySelector("#qu
 const demoInfo=await fetch("/api/demo/info",{signal:AbortSignal.timeout(3000)}).then(r=>r.ok?r.json():null).catch(()=>null);
 const demoMode=demoInfo?.enabled===true;
 const storageKey=demoMode?"pfa-agent-demo":"pfa-agent";
+const sync=createSyncClient({storage:localStorage,key:storageKey});
+if(!demoMode)await sync.restore();
 if(demoMode){
  const banner=document.createElement("div");banner.className="demo-banner";banner.setAttribute("role","status");
  banner.textContent="離線展示模式｜所有店家、地址、金額與訂單均為測試資料，不會下單或扣款。";
@@ -51,7 +57,7 @@ async function refreshAiStatus(){
   if(!r.ok)throw Error();
   const data=await r.json();
   connection.dataset.state=data.status==="connected"?"connected":"offline";
-  const labels={connected:"Gemini 已連線",not_configured:"伺服器未讀到 Gemini 金鑰，請在啟動視窗設定後重啟",
+  const labels={disabled:"本機規則模式，外部 AI 已關閉",connected:"Gemini 已連線",not_configured:"伺服器未讀到 Gemini 金鑰，請在啟動視窗設定後重啟",
    access_denied:"Gemini 拒絕存取，請確認金鑰與模型權限",rate_limited:"Gemini 額度或速率受限",
    model_unavailable:"Gemini 模型無法使用",unavailable:"Gemini 連線失敗，請確認網路與模型"};
   aiStatus.textContent=(labels[data.status]||"Gemini 狀態未知")+(data.model?" · "+data.model:"");
@@ -60,16 +66,104 @@ async function refreshAiStatus(){
 }
 aiRetry.onclick=refreshAiStatus;if(demoMode){aiStatus.textContent="離線展示：本機規則，未使用 Gemini";aiRetry.hidden=true;}else refreshAiStatus();
 prefs.liked ||= [];prefs.disliked ||= [];prefs.closed ||= {};prefs.events ||= [];prefs.seen ||= {};
-const conversationLog=[];
-const save=()=>localStorage.setItem(storageKey,JSON.stringify(prefs));
+const chatKey=storageKey+"-chat";
+const conversationLog=readChatHistory(localStorage,chatKey);
+aiHistory.push(...conversationLog.slice(-6).map(m=>({role:m.mine?"user":"assistant",text:m.text})));
+const save=()=>{localStorage.setItem(storageKey,JSON.stringify(prefs));sync.markDirty();};
 if(!prefs.shopPreferences){prefs.shopPreferences=rebuildShopPreferences(prefs.records);save();}
 if(prefs.times?.length===4){prefs.times.push("15:00");save();}
 if(prefs.times?.[0]==="08:00"&&!prefs.breakfastScheduleUpdated){
  prefs.times[0]="08:30";prefs.breakfastScheduleUpdated=true;save();
 }
-function say(text,mine=false){conversationLog.push({text,mine});const el=document.createElement("div");el.className="bubble"+(mine?" mine":"");el.textContent=text;thread.append(el);thread.scrollTop=thread.scrollHeight;}
+function renderBubble(text,mine=false){const el=document.createElement("div");el.className="bubble"+(mine?" mine":"");el.textContent=text;thread.append(el);thread.scrollTop=thread.scrollHeight;}
+function say(text,mine=false){
+ conversationLog.push({text:String(text),mine});
+ if(conversationLog.length>200)conversationLog.splice(0,conversationLog.length-200);
+ writeChatHistory(localStorage,chatKey,conversationLog);sync.markDirty();renderBubble(text,mine);
+}
+if(!demoMode&&!new URLSearchParams(location.search).has("quote")){
+ const panel=document.createElement("details");panel.className="connection-status";
+ const title=document.createElement("summary");title.textContent="跨瀏覽器同步";panel.append(title);
+ const note=document.createElement("p");note.textContent="啟用後會將最近 200 則文字聊天與飲食設定傳到伺服器。請保密同步碼，知道同步碼的人可以讀取及修改資料。";panel.append(note);
+ const status=document.createElement("p");status.setAttribute("role","status");panel.append(status);
+ const code=document.createElement("input");code.type="password";code.placeholder="輸入其他瀏覽器的同步碼";code.setAttribute("aria-label","同步碼");code.autocomplete="off";panel.append(code);
+ const update=()=>{
+  status.textContent=sync.status==="conflict"?"其他瀏覽器已更新。請載入伺服器版本以繼續同步。":
+   sync.status==="offline"?"同步暫時無法連線，本機資料已保留。":sync.state?"已連結 · "+(sync.state.dirty?"等待同步":"已同步")+(sync.state.persistence==="local"?" · 伺服器本機儲存，重新部署可能遺失":" · 資料庫儲存"):"尚未啟用同步";
+  create.hidden=Boolean(sync.state);connect.hidden=Boolean(sync.state);code.hidden=Boolean(sync.state);
+  reveal.hidden=load.hidden=disconnect.hidden=!sync.state;
+ };
+ const run=async fn=>{try{await fn();}catch{status.textContent="同步失敗，請確認同步碼及伺服器狀態。";}};
+ const create=button("建立同步碼",()=>run(async()=>{if(!confirm("允許將聊天與飲食設定儲存至伺服器？"))return;await sync.create();update();}),panel);
+ const connect=button("連結現有同步碼",()=>run(async()=>{if(!confirm("載入同步資料將取代本機的同步設定與聊天；原資料會保留本機備份。"))return;await sync.connect(code.value.trim());location.reload();}),panel);
+ const output=document.createElement("input");output.readOnly=true;output.type="text";output.hidden=true;output.setAttribute("aria-label","私人同步碼");panel.append(output);
+ const reveal=button("顯示同步碼",()=>{output.value=sync.state.code;output.hidden=false;output.select();},panel);
+ const load=button("載入伺服器版本",()=>run(async()=>{if(!confirm("確定以伺服器版本取代本機同步資料？"))return;await sync.connect(sync.state.code);location.reload();}),panel);
+ const disconnect=button("停止同步",()=>{sync.disconnect();output.value="";output.hidden=true;update();},panel);
+ thread.before(panel);panel.addEventListener("toggle",update);setInterval(()=>{if(panel.open)update();},3000);
+ window.addEventListener("online",()=>sync.push());setInterval(()=>sync.push(),30000);update();
+}
+if(!new URLSearchParams(location.search).has("quote")){
+ for(const message of conversationLog)renderBubble(message.text,message.mine);
+ const historyControls=document.createElement("details");historyControls.className="connection-status";
+ const label=document.createElement("summary");label.textContent="聊天紀錄";historyControls.append(label);
+ const note=document.createElement("small");note.textContent="最近 200 則文字訊息保存在此瀏覽器。清除紀錄不會變更飲食設定。";historyControls.append(note);
+ const clear=document.createElement("button");clear.type="button";clear.textContent="清除聊天紀錄";
+ clear.onclick=()=>{if(!window.confirm("確定清除此瀏覽器的聊天紀錄？"))return;
+  conversationLog.length=0;aiHistory.length=0;writeChatHistory(localStorage,chatKey,[]);sync.markDirty();thread.replaceChildren();historyControls.open=false;};
+ historyControls.append(clear);thread.before(historyControls);
+}
 function button(label,fn,parent=quick){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;parent.append(b);return b;}
 function choices(items){quick.replaceChildren();for(const [label,fn] of items)button(label,fn);}
+function externalLink(label,url,parent){
+ const a=document.createElement("a");a.textContent=label;a.href=url;a.target="_blank";a.rel="noopener noreferrer";parent.append(a);
+}
+if(!demoMode){
+ const attribution=document.createElement("span");
+ attribution.append(" 天氣資料 ");
+ externalLink("中央氣象署","https://opendata.cwa.gov.tw/",attribution);
+ attribution.append(" / ");
+ externalLink("Open-Meteo","https://open-meteo.com/",attribution);
+ document.querySelector(".location-note").append(attribution);
+}
+function localArea(){
+ return currentAddress.match(/^.{2,3}[市縣].{1,4}[區鄉鎮市]/)?.[0]||"";
+}
+function showMapsSearch(query){
+ const line=document.createElement("div");line.className="shop-links";
+ externalLink("在 Google 地圖搜尋「"+query+"」",mapsSearchUrl(query,localArea()),line);thread.append(line);
+}
+let placeSearchVersion=0;
+async function showOsmPlaces(query,version,platformShops=[]){
+ if(demoMode||!coords||!query)return;
+ try{
+  const params=new URLSearchParams({lat:coords.lat,lon:coords.lon,query});
+  const response=await fetch("/api/places?"+params,{signal:AbortSignal.timeout(12000)});
+  if(!response.ok)return;const data=await response.json();if(version!==placeSearchVersion)return;
+  const items=(data.items||[]).filter(p=>!platformShops.some(s=>s.name===p.name||s.name.startsWith(p.name+" "))).slice(0,3);
+  if(!items.length)return;
+  const group=document.createElement("section");group.className="option";
+  const title=document.createElement("strong");title.textContent="其他附近店家 · OpenStreetMap";group.append(title);
+  const note=document.createElement("p");note.textContent="地圖店家資料，營業時間、品項與外送服務需另行確認。";group.append(note);
+  for(const p of items){
+   const row=document.createElement("div");row.className="shop-links";
+   const text=document.createElement("span");text.textContent=p.name+" · "+p.distanceKm+" km · "+p.address;row.append(text);
+   externalLink("查看地圖",p.url,row);externalLink("Google 地圖",mapsSearchUrl(p.name,localArea()),row);group.append(row);
+  }
+  externalLink("© OpenStreetMap contributors","https://www.openstreetmap.org/copyright",group);thread.append(group);
+ }catch{/* Map data is supplementary. */}
+}
+function appendNutrition(parent,text){
+ const refs=nutritionReferences(text);if(!refs.length)return;
+ const panel=document.createElement("div");panel.className="nutrition-reference";
+ const title=document.createElement("strong");title.textContent="食材營養參考 · 每 100 克";panel.append(title);
+ for(const f of refs){
+  const row=document.createElement("p");
+  row.textContent=f.name+" · "+f.kcal+" kcal · 蛋白質 "+f.protein+" g · 脂肪 "+f.fat+" g";panel.append(row);
+ }
+ const note=document.createElement("small");note.textContent="食藥署樣本值，實際餐點依配方與份量而異。";panel.append(note);
+ externalLink("資料來源",nutritionSource,panel);parent.append(panel);
+}
 const orderProgressCards=new Map();
 function showOrderProgress(key,status,mode){
  let entry=orderProgressCards.get(key);
@@ -141,16 +235,7 @@ async function locate(){
   coords={lat:p.coords.latitude,lon:p.coords.longitude};place="";weather="正在取得天氣";updateContext();
   const current={...coords};
   loadShops(current).catch(()=>{});
-  const weatherTask=async()=>{
-   try{
-    const q=new URLSearchParams({latitude:current.lat,longitude:current.lon,current:"temperature_2m,weather_code"});
-    const r=await fetch("https://api.open-meteo.com/v1/forecast?"+q,{signal:AbortSignal.timeout(8000)});
-    if(!r.ok)throw Error();const d=(await r.json()).current;
-    if(attempt!==locationAttempt)return;
-    weather=describeWeather(d);
-   }catch{if(attempt===locationAttempt)weather="天氣暫時無法取得";}
-   if(attempt===locationAttempt)updateContext();
-  };
+  const weatherTask=()=>refreshWeather(current,attempt);
   const placeTask=async()=>{
    try{
     const q=new URLSearchParams({lat:current.lat,lon:current.lon,format:"jsonv2",zoom:"18","accept-language":"zh-TW"});
@@ -266,6 +351,7 @@ function settings(){
 }
 document.querySelector("#settings").onclick=settings;
 async function search(text,aiQuery){
+ const placeVersion=++placeSearchVersion;
  let intent=intentOf(text);
  const general=isGeneralRecommendation(text);
  if(general){intent={category:"",brand:"",budget:intent.budget};}
@@ -318,17 +404,31 @@ async function search(text,aiQuery){
  const menuQuery=general?"":(/口渴|好渴|很渴|有點渴|超渴|渴了|嘴巴好乾|喉嚨好乾/.test(text)?"飲料":text.replace(/我要吃|我想吃|想吃|想喝|幫我訂|幫我找|我要|想找|搜尋|推薦|預算\s*\d+\s*元?/g," ").replace(/[，。！？,]/g," ").trim()).replace(/麥當勞|摩斯漢堡|星巴克/g," $& ");
  const menu=general?"fallback":await searchMenu(menuQuery,general,resolvedText);
  if(menu==="shown")return;
-  const data=generalData||await loadShops(coords);if(!(await museChat.enabled())&&data.sources?.uberEats==="not_configured")say("Uber Eats 尚未設定授權資料來源。");else if(!(await museChat.enabled())&&data.sources?.uberEats==="unavailable")say("Uber Eats 資料暫時無法取得。");if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");lastShops=general?generalShops:rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,{...prefs,contextTerms:[]});
-  if(!lastShops.length){say("附近目前沒有查到符合「"+(intent.query||intent.category||intent.brand||"需求")+"」的營業店家。可以換個品項或調整預算再試。");return;}
+  const data=generalData||await loadShops(coords);
+  if(data.sources?.foodpanda==="unavailable")say("Foodpanda 資料暫時無法取得。");
+  lastShops=general?generalShops:rankNearby(data.shops,intent,intent.budget||prefs.budget,prefs.records,{...prefs,contextTerms:[]});
+  if(!lastShops.length){
+   const query=intent.query||intent.category||intent.brand||"餐廳";
+   say("附近尚未找到符合「"+query+"」的營業店家資料。可以到地圖查看其他店家。");
+   if(!general){showMapsSearch(query);if(intent.query)showOsmPlaces(intent.query,placeVersion);}return;
+  }
   say((general?"依距離、評價與已知偏好推薦前三名。": "附近較符合需求的店家如下。")+"品項、成分與完整價格仍需確認。");
   const recent=prefs.records.find(r=>r.feedback);if(recent?.feedback.detail?.includes("甜"))say("上次回饋提到甜度，本次可優先選無糖或低糖。");
   lastShops.forEach((s,i)=>{
    const el=document.createElement("article");el.className="option";const title=document.createElement("strong");title.textContent=["① ","② ","③ "][i]+s.name;el.append(title);
    const info=document.createElement("p");info.textContent=[s.channel,...(s.cuisines||[]).slice(0,2),s.distanceKm==null?"距離未知":s.distanceKm+" km",s.rating==null?"評分未知":"評分 "+s.rating,s.deliveryFee==null?"外送費未知":"外送費 NT$ "+s.deliveryFee].filter(Boolean).join(" · ");el.append(info);
+   if(intent.query&&shopMatchStrength(s,intent.query)<3){
+    const note=document.createElement("small");note.textContent="料理類別可能符合，品項供應尚未確認。";el.append(note);
+   }
+   const links=document.createElement("div");links.className="shop-links";
+   externalLink("Google 地圖",mapsSearchUrl(s.name,localArea()),links);
+   externalLink("前往 "+s.channel,platformShopLink(s),links);el.append(links);
    if(prefs.hard.length){const warn=document.createElement("p");warn.textContent="成分未驗證，請先確認過敏原與禁忌。";el.append(warn);}
    button("選這家",()=>{if(prefs.hard.length&&!window.confirm("請先確認店家餐點不含你的禁忌與過敏原。已確認？"))return;selected=s;say("選擇了 "+s.name+"，正在載入餐點。");draft();},el);thread.append(el);
-  });thread.scrollTop=thread.scrollHeight;
- }catch{say("目前無法取得外送店家資料，請稍後重試。");}
+  });
+  if(!general&&intent.query){showMapsSearch(intent.query);showOsmPlaces(intent.query,placeVersion,lastShops);}
+  thread.scrollTop=thread.scrollHeight;
+ }catch{say("目前無法取得外送店家資料，請稍後重試。");if(!general&&intent.query){showMapsSearch(intent.query);showOsmPlaces(intent.query,placeVersion);}}
 }
 async function postOrder(path,body){
  const r=await fetch(path,{method:"POST",signal:AbortSignal.timeout(20000),headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -409,6 +509,12 @@ async function draft(){
   const output=document.createElement("div");output.className="cost-breakdown";output.setAttribute("role","status");form.append(output);
   const source=document.createElement("a");source.textContent="查看選擇品項的來源";source.target="_blank";source.rel="noopener noreferrer";
   form.append(source);
+  const nutrition=document.createElement("div");form.append(nutrition);
+  if(!demoMode){
+   const links=document.createElement("div");links.className="shop-links";
+   externalLink("到 "+shop.channel+" 確認菜單與結帳",platformShopLink(shop),links);
+   externalLink("查看店家地圖",mapsSearchUrl(shop.name,localArea()),links);form.append(links);
+  }
   const lookup=document.createElement("button"),results=document.createElement("div"),lookupStatus=document.createElement("p");
   lookup.type="button";lookup.textContent="查詢公開價格";lookupStatus.setAttribute("role","status");
   if(!options.length)form.append(lookup,lookupStatus,results);
@@ -416,6 +522,7 @@ async function draft(){
   function renderEstimate(){
    const chosen=selectedOption(controls.item.value);
    const item=chosen?.name||controls.item.value.trim();
+   nutrition.replaceChildren();appendNutrition(nutrition,item);
    if(chosen?.source)source.href=chosen.source;else source.removeAttribute("href");
    source.hidden=!chosen?.source;
    if(!item){output.textContent="選擇品項後顯示估算金額。";return;}
@@ -781,7 +888,7 @@ function check(){
 const greetingNow=new Date();
 const greetingTime=String(greetingNow.getHours()).padStart(2,"0")+":"+String(greetingNow.getMinutes()).padStart(2,"0");
 const initialReminder=new URLSearchParams(location.search).has("quote")?false:check();
-if(!initialReminder&&!new URLSearchParams(location.search).has("quote"))say(mealGreeting(greetingNow));
+if(!initialReminder&&!conversationLog.length&&!new URLSearchParams(location.search).has("quote"))say(mealGreeting(greetingNow));
 
 const greetingActions={
  recommend:()=>send("推薦"),
@@ -803,14 +910,22 @@ if(new URLSearchParams(location.search).has("quote")){openQuoteReview();}else{
  window.addEventListener("focus",check);
 }
 
-async function refreshWeather(){
- if(demoMode||!coords)return;
+async function refreshWeather(location=coords,attempt=locationAttempt){
+ if(demoMode||!location)return;
+ let result="";
  try{
-  const q=new URLSearchParams({latitude:coords.lat,longitude:coords.lon,current:"temperature_2m,weather_code"});
+  const q=new URLSearchParams({lat:location.lat,lon:location.lon});
+  const r=await fetch("/api/weather?"+q,{signal:AbortSignal.timeout(14000)});
+  const data=r.ok?await r.json():null;
+  if(data?.status==="ok")result=data.observation.weather+" "+data.observation.temperature+"°C（中央氣象署）";
+ }catch{}
+ if(!result)try{
+  const q=new URLSearchParams({latitude:location.lat,longitude:location.lon,current:"temperature_2m,weather_code"});
   const r=await fetch("https://api.open-meteo.com/v1/forecast?"+q,{signal:AbortSignal.timeout(8000)});
   if(!r.ok)throw Error();const d=(await r.json()).current;
-  weather=describeWeather(d);
- }catch{weather="天氣暫時無法取得";}updateContext();
+  result=describeWeather(d)+"（Open-Meteo）";
+ }catch{result="天氣暫時無法取得";}
+ if(attempt===locationAttempt){weather=result;updateContext();}
 }
 
 async function loadShops(location){
@@ -869,7 +984,7 @@ async function searchMenu(query,popular,text){
   if(!r.ok)throw Error();
   const response=await r.json();
   const data=useAgent?{status:response.sourceStatus,items:response.candidates||[]}:response;
-  if(data.status!=="connected"){say("目前尚未連接平台菜單與銷量資料，先顯示附近店家。");return "fallback";}
+  if(data.status!=="connected")return "fallback";
   if(data.items.some(i=>i.dataSource==="test"))say("目前顯示測試菜單，價格與供應並非即時資料；只能進行模擬訂購。");
   if(!data.items.length){say(popular?"平台尚無可驗證的熱門排行資料。":"沒有符合關鍵字及限制的品項。");return "fallback";}
   data.items.sort((a,b)=>compareShopPreference({name:a.shop,channel:a.channel,distanceKm:a.distanceKm},
@@ -885,6 +1000,7 @@ async function searchMenu(query,popular,text){
    const name=document.createElement("strong");name.textContent=(index+1)+". "+i.name;card.append(name);
    const detail=document.createElement("p");detail.textContent=[i.shop,i.channel,i.dataSourceLabel||"來源未標示","NT$ "+i.price,
     i.distanceKm==null?"距離未知":i.distanceKm+" km",popular&&i.orderCount!=null?i.period+" · "+i.orderCount+" 筆":""].filter(Boolean).join(" · ");card.append(detail);
+   appendNutrition(card,i.name);
    if(!i.allergens){const note=document.createElement("p");note.textContent="過敏原資料未知，訂購前請確認。";card.append(note);}
    button("選這個品項",()=>{if(prefs.hard.length&&!window.confirm("請先確認品項不含你的禁忌與過敏原。已確認？"))return;selected={name:i.shop,code:i.shopCode,channel:i.channel,itemName:i.name};draft();},card);thread.append(card);
   });

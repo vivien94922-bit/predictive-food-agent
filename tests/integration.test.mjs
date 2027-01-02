@@ -83,12 +83,12 @@ test("F: unavailable menu returns no candidates or draft; explicit fallback stat
 
 test("F: server health and all frontend module routes work; missing or blank location rejected",async()=>{
  await withServer({},async({get})=>{
-  for(const path of ["/","/agent.mjs","/agent-logic.mjs","/src/handoff.mjs","/src/alarm.mjs","/src/learning.mjs","/muse-chat.mjs","/muse-quote-ui.mjs","/styles.css"]){
+  for(const path of ["/","/agent.mjs","/agent-logic.mjs","/src/handoff.mjs","/src/alarm.mjs","/src/learning.mjs","/src/nutrition.mjs","/src/fda-nutrition.json","/muse-chat.mjs","/muse-quote-ui.mjs","/styles.css"]){
    assert.equal((await get(path)).status,200,path);
   }
   const health=await (await get("/api/health")).json();
   assert.equal(health.status,"ok");
-  assert.ok(["configured","not_configured"].includes(health.services.gemini));
+  assert.ok(["configured","not_configured","disabled"].includes(health.services.gemini));
   for(const path of ["/api/shops","/api/shops?lat=&lon=121","/api/shops?lat=25&lon=%20","/api/shops?lat=91&lon=121"]){
    assert.equal((await get(path)).status,400,path);
   }

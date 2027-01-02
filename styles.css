@@ -75,3 +75,7 @@ details.connection-status{align-self:flex-end;margin:3px 0 0;color:#69786b;font-
 .order-steps li[data-progress="active"] .order-symbol{background:#24543d;color:white;border-color:#24543d;box-shadow:0 0 0 3px #d5e8d0}
 .order-status-message .order-current{margin-bottom:0}
 @media(max-width:420px){.order-progress{padding:12px}.order-steps li{font-size:.73rem}}
+.shop-links{display:flex;gap:8px 14px;flex-wrap:wrap;margin:8px 0;font-size:.9rem}
+.shop-links a,.nutrition-reference a{color:#28543c;text-decoration:underline}
+.nutrition-reference{background:#f3f8ef;border:1px solid #d3dfce;border-radius:12px;padding:10px 12px;margin:8px 0;font-size:.9rem}
+.nutrition-reference p{margin:3px 0;color:#344d39}

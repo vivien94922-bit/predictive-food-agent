@@ -9,14 +9,20 @@ try{
  browser=await chromium.launch({headless:true});
  const context=await browser.newContext({geolocation:{latitude:24.95,longitude:121.24},permissions:["geolocation"]});
  const page=await context.newPage();
- let publicFound=true;
+ let publicFound=true,priorityScenario=false;
  await page.addInitScript(()=>localStorage.setItem("pfa-agent",JSON.stringify({
   active:true,setupComplete:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,hard:[],records:[],closed:{}
  })));
  await context.route("**/*",async route=>{
   const url=new URL(route.request().url());
   if(url.hostname!=="127.0.0.1")return route.abort();
-  if(url.pathname==="/api/shops")return route.fulfill({json:{shops:[
+  if(url.pathname==="/api/shops")return route.fulfill({json:{shops:priorityScenario?[
+   {name:"Amber 可麗餅",code:"sweet",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["甜點"],distanceKm:0.05},
+   {name:"酸辣粉",code:"noodle",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["麵食"],distanceKm:0.08},
+   {name:"正忠排骨飯",code:"pork",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["飯盒供應商"],distanceKm:1},
+   {name:"灶腳排骨",code:"pork2",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["台灣菜"],distanceKm:0.5},
+   {name:"恣翔便當",code:"bento",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["便當"],distanceKm:0.2}
+  ]:[
    {name:"測試早餐店",code:"test",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["早餐"],distanceKm:1},
    {name:"測試飲料店",code:"drink",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["飲料"],distanceKm:2},
    {name:"測試焗烤店",code:"bake",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["焗烤"],distanceKm:3}
@@ -39,6 +45,9 @@ try{
   }
   if(url.pathname.startsWith("/api/muse-")&&url.pathname.endsWith("/config"))return route.fulfill({json:{enabled:false}});
   if(url.pathname==="/api/chat")return route.fulfill({json:{status:"not_configured"}});
+  if(url.pathname==="/api/places")return route.fulfill({json:{status:"ok",items:priorityScenario?[{
+   name:"食鼎香排骨",address:"中壢區中華路",distanceKm:1.2,url:"https://www.openstreetmap.org/node/123"
+  }]:[]}});
   if(url.pathname==="/api/ai/status")return route.fulfill({json:{status:"not_configured"}});
   if(url.pathname==="/api/order/companion")return route.fulfill({json:{reply:null}});
   if(url.pathname==="/api/estimate")return route.fulfill({json:{estimate:null}});
@@ -46,7 +55,7 @@ try{
  });
  await page.goto("http://127.0.0.1:"+server.address().port);
  await page.locator("#context").filter({hasText:"Foodpanda 已連線"}).waitFor();
- const connection=page.locator("details.connection-status");
+ const connection=page.locator("details.connection-status").filter({has:page.locator("summary",{hasText:"連線狀態"})});
  if(await connection.getAttribute("open")!==null)throw Error("連線狀態預設應收合");
  await connection.locator("summary").click();
  await connection.getByRole("button",{name:"重試 Gemini 連線"}).waitFor();
@@ -117,6 +126,18 @@ try{
  await send("我想吃焗烤");
  await page.locator("#food-options").getByRole("button",{name:/焗烤飯.*測試焗烤店/}).waitFor();
  if(await page.locator("#food-options").getByRole("button",{name:/測試飲料店/}).count())throw Error("限縮焗烤後不應顯示飲料店");
+ priorityScenario=true;
+ await page.reload();
+ await page.locator("#context").filter({hasText:"Foodpanda 已連線"}).waitFor();
+ await send("我想吃排骨飯");
+ await page.locator("article.option").filter({hasText:"正忠排骨飯"}).waitFor();
+ await page.locator("article.option").filter({hasText:"灶腳排骨"}).waitFor();
+ if(await page.locator("article.option").count()!==2)throw Error("排骨飯不應推薦甜點、麵店或未確認的便當店");
+ const mapLink=await page.getByRole("link",{name:"在 Google 地圖搜尋「排骨飯」"}).getAttribute("href");
+ if(!new URL(mapLink).searchParams.get("query").includes("排骨飯"))throw Error("地圖搜尋未保留需求");
+ await page.getByText("其他附近店家 · OpenStreetMap").waitFor();
+ await page.getByText(/食鼎香排骨 · 1.2 km/).waitFor();
+ await page.getByText("地圖店家資料，營業時間、品項與外送服務需另行確認。").waitFor();
  const corrupt=await context.newPage();
  await corrupt.addInitScript(()=>localStorage.setItem("pfa-agent","{broken"));
  await corrupt.goto("http://127.0.0.1:"+server.address().port);
