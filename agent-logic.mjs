@@ -68,6 +68,12 @@ export function mapsSearchUrl(query,area=""){
  url.searchParams.set("query",[String(query||"餐廳").slice(0,100),String(area||"").slice(0,30)].filter(Boolean).join(" "));
  return url.href;
 }
+export function foodpandaSearchUrl(query,location){
+ const url=new URL("https://www.foodpanda.com.tw/restaurants/new");
+ url.search=new URLSearchParams({lat:String(location.lat),lng:String(location.lon),
+  vertical:"restaurants",expedition:"delivery",query:String(query).trim().slice(0,100)}).toString();
+ return url.href;
+}
 export function mealRecommendationContext(now,times=["08:30","12:00","18:00","22:00","15:00"],rain=false){
  const labels=["早餐","午餐","晚餐","宵夜","點心"];
  const terms=[["早餐","早午餐","吐司","三明治","飯糰"],["飯","便當","麵","咖哩","中式","日式"],

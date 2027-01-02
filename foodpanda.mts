@@ -119,6 +119,37 @@ export function officialNearbyUrl(
     : "https://www.foodpanda.com.tw/";
 }
 
+/**
+ * Foodpanda's keyword search is separate from its distance-sorted listing.
+ * A missing endpoint is an error, never an empty successful search.
+ */
+export async function fetchFoodpandaSearch(
+  lat: number, lon: number, query: string, request: typeof fetch = fetch,
+): Promise<NearbyShopsResult> {
+  const q = query.trim().slice(0, 100);
+  if (!q) throw new Error("缺少搜尋關鍵字");
+  const response = await request("https://disco.deliveryhero.io/search/api/v1/feed", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      q, location: { point: { longitude: lon, latitude: lat } },
+      config: "Variant17", vertical_types: ["restaurants"],
+      include_component_types: ["vendors"], include_fields: ["feed"],
+      language_id: "6", opening_type: "delivery", platform: "web",
+      language_code: "zh", customer_type: "regular", limit: 48, offset: 0,
+      dynamic_pricing: 0, brand: "foodpanda", country_code: "tw",
+      use_free_delivery_label: false,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw new Error("Foodpanda 關鍵字搜尋暫時無法使用");
+  const data = await response.json() as { feed?: { items?: Array<{ items?: RawVendor[] }> } };
+  if (!Array.isArray(data.feed?.items)) throw new Error("Foodpanda 搜尋格式異常");
+  const shops = data.feed.items.flatMap(group => Array.isArray(group.items) ? group.items : [])
+    .map(parseVendor).filter((s): s is NearbyShop => s != null && s.isDeliveryAvailable && !s.isTemporaryClosed);
+  return { shops, availableCount: null, fetchedAt: new Date().toISOString() };
+}
+
 function parseVendor(raw: RawVendor): NearbyShop | null {
   const code = str(raw.code);
   const name = str(raw.name);

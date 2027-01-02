@@ -9,13 +9,20 @@ try{
  browser=await chromium.launch({headless:true});
  const context=await browser.newContext({geolocation:{latitude:24.95,longitude:121.24},permissions:["geolocation"]});
  const page=await context.newPage();
- let publicFound=true,priorityScenario=false,dessertScenario=0,googleFailure=false;
+ let publicFound=true,priorityScenario=false,dessertScenario=0,googleFailure=false,platformQuery="";
  await page.addInitScript(()=>localStorage.setItem("pfa-agent",JSON.stringify({
   active:true,setupComplete:true,times:["08:30","12:00","18:00","22:00","15:00"],budget:200,hard:[],records:[],closed:{}
  })));
  await context.route("**/*",async route=>{
   const url=new URL(route.request().url());
   if(url.hostname!=="127.0.0.1")return route.abort();
+  if(url.pathname==="/api/shops/search"){
+   platformQuery=url.searchParams.get("query");
+   return route.fulfill({json:platformQuery==="雞蛋糕"&&dessertScenario===3
+    ?{status:"connected",shops:[{name:"小莫",code:"p1",channel:"foodpanda",isDeliveryAvailable:true,
+      cuisines:["甜點"],distanceKm:0.5}]}
+    :{status:"unavailable",shops:[]}});
+  }
   if(url.pathname==="/api/shops")return route.fulfill({json:{shops:dessertScenario?[
    {name:"貓芭芭甘草芭樂",code:"fruit",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["甜點","水果/果汁"],distanceKm:0.215},
    {name:"熊豆花",code:"tofu",channel:"foodpanda",isDeliveryAvailable:true,cuisines:["甜點","豆花"],distanceKm:0.336},
@@ -69,6 +76,21 @@ try{
   return route.continue();
  });
  await page.goto("http://127.0.0.1:"+server.address().port);
+ await page.getByRole("heading",{name:"今天想吃什麼？"}).waitFor();
+ if(process.env.WORKSPACE_SCREENSHOT)await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT});
+ const mobile=await context.newPage();
+ await mobile.setViewportSize({width:390,height:844});
+ await mobile.goto("http://127.0.0.1:"+server.address().port);
+ await mobile.locator("#workspace-tools-menu > summary").waitFor();
+ await mobile.locator("#workspace-tools-menu > summary").click();
+ await mobile.locator("details.connection-status").filter({has:mobile.locator("summary",{hasText:"連線狀態"})}).waitFor();
+ await mobile.locator('[data-nav="nearby"]').click();
+ if(!await mobile.locator("#food-picker").evaluate(el=>el.open))throw Error("手機附近店家導覽未開啟");
+ if(await mobile.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error("手機介面出現水平溢位");
+ await mobile.close();
+ await page.locator('[data-nav="settings"]').click();
+ await page.locator("dialog[open]").waitFor();
+ await page.locator("dialog[open]").getByRole("button",{name:"取消"}).click();
  await page.locator("#context").filter({hasText:"Foodpanda 已連線"}).waitFor();
  const connection=page.locator("details.connection-status").filter({has:page.locator("summary",{hasText:"連線狀態"})});
  if(await connection.getAttribute("open")!==null)throw Error("連線狀態預設應收合");
@@ -166,6 +188,12 @@ try{
  await send("我想吃雞蛋糕");
  await page.locator("article.option").filter({hasText:"爆漿雞蛋糕"}).waitFor();
  if(await page.locator("article.option").count()!==1)throw Error("只應顯示符合雞蛋糕的店家");
+ dessertScenario=3;
+ await send("我想吃雞蛋糕");
+ await page.locator("article.option").filter({hasText:"小莫"}).waitFor();
+ const foodLink=await page.getByRole("link",{name:"在 Foodpanda 搜尋「雞蛋糕」"}).last().getAttribute("href");
+ if(platformQuery!=="雞蛋糕"||new URL(foodLink).searchParams.get("query")!=="雞蛋糕")
+  throw Error("Foodpanda 搜尋必須保留餐點需求");
  await send("我想吃冰淇淋");
  await page.locator(".google-places").getByText(/天下奇冰中原創始店.*店家類型符合/).waitFor();
  googleFailure=true;await send("我想吃冰淇淋");
