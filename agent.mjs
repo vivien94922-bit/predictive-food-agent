@@ -1,6 +1,7 @@
-import {describeWeather,mealRecommendationContext} from "./agent-logic.mjs";
+import {liveFoodSuggestions,describeWeather,mealRecommendationContext} from "./agent-logic.mjs";
 import {evaluateAlarm,classifyEvent} from "./src/alarm.mjs";
 import {recordFeedback} from "./src/learning.mjs";
+import {orderSteps,orderStatusProgress,orderIconPaths} from "./src/order-progress.mjs";
 import {createMuseChatFlow} from "./muse-chat.mjs";
 import {intentOf,rankNearby,makeRequest,learnFeedback,withDeadline,locationErrorMessage,distanceMeters,mealWindow,parseCalendar,reminderDecision,inQuietTime,mealGreeting,greetingChoices,validateSettings,mealTimeOptions,foodChoiceOptions,simulationMenuOptions,formatDeliveryAddress} from "./agent-logic.mjs";
 import {menuSearchSuggestions} from "./agent-logic.mjs";
@@ -69,6 +70,43 @@ if(prefs.times?.[0]==="08:00"&&!prefs.breakfastScheduleUpdated){
 function say(text,mine=false){conversationLog.push({text,mine});const el=document.createElement("div");el.className="bubble"+(mine?" mine":"");el.textContent=text;thread.append(el);thread.scrollTop=thread.scrollHeight;}
 function button(label,fn,parent=quick){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;parent.append(b);return b;}
 function choices(items){quick.replaceChildren();for(const [label,fn] of items)button(label,fn);}
+const orderProgressCards=new Map();
+function showOrderProgress(key,status,mode){
+ let entry=orderProgressCards.get(key);
+ const atBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<60;
+ if(!entry||!entry.card.isConnected){
+  const card=document.createElement("section");card.className="order-progress";
+  card.setAttribute("aria-label",(mode==="simulation"?"模擬":"正式")+"訂單進度");
+  card.setAttribute("aria-live","polite");thread.append(card);
+  entry={card,status:null};orderProgressCards.set(key,entry);
+ }
+ if(entry.status===status)return;
+ entry.status=status;
+ const card=entry.card,progress=orderStatusProgress(status);
+ const title=document.createElement("strong");title.textContent=(mode==="simulation"?"模擬":"正式")+"訂單進度";
+ const current=document.createElement("p");current.className="order-current";current.textContent=status;
+ const icon=name=>{
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");
+  svg.innerHTML=orderIconPaths[name]||orderIconPaths.unknown;return svg;
+ };
+ card.replaceChildren(title,current);
+ if(progress.kind==="progress"){
+  const list=document.createElement("ol");list.className="order-steps";
+  orderSteps.forEach((step,index)=>{
+   const li=document.createElement("li"),symbol=document.createElement("span"),label=document.createElement("span");
+   li.dataset.progress=index===progress.index?"active":index<progress.index?"done":"upcoming";
+   if(index===progress.index)li.setAttribute("aria-current","step");
+   symbol.className="order-symbol";symbol.append(icon(step.icon));label.textContent=step.label;
+   li.append(symbol,label);list.append(li);
+  });card.append(list);
+ }else{
+  card.classList.add("order-status-message");
+  current.prepend(icon(progress.kind==="unknown"?"unknown":"alert"));
+ }
+ if(progress.kind==="progress")card.classList.remove("order-status-message");
+ if(atBottom)thread.scrollTop=thread.scrollHeight;
+}
 const museChat=createMuseChatFlow({say,button,thread});
 if(demoMode){
  button("展示用餐提醒",()=>{
@@ -550,7 +588,7 @@ async function prepareQuote(shop,v,mode){
 async function track(id){
  try{const r=await fetch("/api/orders/"+encodeURIComponent(id));const o=await r.json();if(!r.ok)throw Error(o.error);
   const saved=prefs.records.find(x=>x.orderId===id);if(saved){saved.status=o.status;save();}
-  say((o.mode==="simulation"?"模擬":"正式")+"訂單狀態："+o.status);
+  showOrderProgress(id,o.status,o.mode);
   if(isDeliveredStatus(o.status))offerFeedback(saved);
  }catch(e){say("無法更新狀態："+e.message);}
 }
@@ -663,16 +701,18 @@ function handleDemoMessage(text){
  if(command.type==="confirm"){
   const order=demoOrder;order.phase="tracking";choices([]);
   orderSay("模擬訂單已確認。這次沒有向外送平台送單或扣款。","tracking");
+  showOrderProgress(order,"待執行","simulation");
   const states=["製作中","外送中","已送達"];let index=0;
   clearInterval(demoTimer);
   demoTimer=setInterval(()=>{
    if(demoOrder!==order){clearInterval(demoTimer);return;}
    const status=states[index++];
+   showOrderProgress(order,"模擬"+status,"simulation");
    if(status==="已送達"){
     clearInterval(demoTimer);order.phase="feedback";
     const record={shop:order.shop,channel:order.channel,item:order.item,category:order.category,mode:"simulation",status:"模擬已送達"};
-    order.feedbackRecord=record;prefs.records.unshift(record);save();orderSay("餐點已模擬送達。","delivered");offerFeedback(record);
-   }else orderSay("模擬訂單狀態："+status+"。","tracking");
+    order.feedbackRecord=record;prefs.records.unshift(record);save();offerFeedback(record);
+   }
   },4000);
   return true;
  }
@@ -802,6 +842,7 @@ async function refreshLiveSuggestions(location,data){
 
 function watchOrder(id,initial){
  if(watching.has(id))return;
+ showOrderProgress(id,initial,"simulation"===prefs.records.find(r=>r.orderId===id)?.mode?"simulation":"live");
  if(isDeliveredStatus(initial)){offerFeedback(prefs.records.find(r=>r.orderId===id));return;}watching.add(id);
  let last=initial;
  const timer=setInterval(async()=>{
@@ -809,7 +850,7 @@ function watchOrder(id,initial){
    const r=await fetch("/api/orders/"+encodeURIComponent(id));if(!r.ok){clearInterval(timer);watching.delete(id);return;}
    const o=await r.json();
    if(o.status!==last){last=o.status;const saved=prefs.records.find(x=>x.orderId===id);if(saved){saved.status=o.status;save();}
-    say((o.mode==="simulation"?"模擬":"正式")+"訂單更新："+o.status);}
+    showOrderProgress(id,o.status,o.mode);}
    if(/送達|完成|取消|失敗|delivered|cancelled|failed/i.test(o.status)){
     clearInterval(timer);watching.delete(id);
     if(isDeliveredStatus(o.status))offerFeedback(prefs.records.find(r=>r.orderId===id));

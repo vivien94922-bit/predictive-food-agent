@@ -39,6 +39,7 @@ const files=new Map([["/","index.html"],["/styles.css","styles.css"],["/chat.js"
 files.set("/src/handoff.mjs","src/handoff.mjs");
 files.set("/src/alarm.mjs","src/alarm.mjs");
 files.set("/src/learning.mjs","src/learning.mjs");
+files.set("/src/order-progress.mjs","src/order-progress.mjs");
 files.set("/muse-quote-ui.mjs","muse-quote-ui.mjs");
 files.set("/muse-chat.mjs","muse-chat.mjs");
 export function createApp({demoMode=false,demoClock=Date.now,nearby=fetchNearbyShops,interpretRequest=interpret,menuSearch=searchMenus,orders=createOrderService(),museQuotes=createMuseQuoteClient(),museSearch=createMuseQuoteClient({kind:"search"}),museCart=createMuseQuoteClient({kind:"cart"})}={}) {
